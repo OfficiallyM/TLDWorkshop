@@ -11,8 +11,11 @@ public interface IInstallStore
 	// Every mod that has recorded ownership of this path.
 	IReadOnlyList<InstalledFile> GetOwners(string path);
 
-	// Atomically replaces the mod's record and its whole file list.
-	void RecordInstall(InstalledMod mod, IReadOnlyList<InstalledFile> files);
+	// The installed mods that list this slug as a dependency.
+	IReadOnlyList<string> GetDependents(string slug);
+
+	// Atomically replaces the mod's record, its whole file list and its dependency list.
+	void RecordInstall(InstalledMod mod, IReadOnlyList<InstalledFile> files, IReadOnlyList<string> dependencySlugs);
 
 	void RemoveMod(string slug);
 }

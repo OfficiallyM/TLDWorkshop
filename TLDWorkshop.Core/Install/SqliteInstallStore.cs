@@ -6,7 +6,7 @@ namespace TLDWorkshop.Core.Install;
 
 public sealed class SqliteInstallStore : IInstallStore
 {
-	private const int SchemaVersion = 1;
+	private const int SchemaVersion = 2;
 
 	private readonly string _connectionString;
 
@@ -26,7 +26,7 @@ public sealed class SqliteInstallStore : IInstallStore
 	{
 		using SqliteConnection connection = Open();
 		using SqliteCommand command = connection.CreateCommand();
-		command.CommandText = "SELECT slug, version, package_type, installed_at FROM installed_mods ORDER BY slug;";
+		command.CommandText = "SELECT slug, version, package_type, installed_at, is_dependency FROM installed_mods ORDER BY slug;";
 
 		return ReadMods(command);
 	}
@@ -35,7 +35,7 @@ public sealed class SqliteInstallStore : IInstallStore
 	{
 		using SqliteConnection connection = Open();
 		using SqliteCommand command = connection.CreateCommand();
-		command.CommandText = "SELECT slug, version, package_type, installed_at FROM installed_mods WHERE slug = $slug;";
+		command.CommandText = "SELECT slug, version, package_type, installed_at, is_dependency FROM installed_mods WHERE slug = $slug;";
 		command.Parameters.AddWithValue("$slug", slug);
 
 		return ReadMods(command).FirstOrDefault();
@@ -61,7 +61,28 @@ public sealed class SqliteInstallStore : IInstallStore
 		return ReadFiles(command);
 	}
 
-	public void RecordInstall(InstalledMod mod, IReadOnlyList<InstalledFile> files)
+	public IReadOnlyList<string> GetDependents(string slug)
+	{
+		using SqliteConnection connection = Open();
+		using SqliteCommand command = connection.CreateCommand();
+
+		// Rows only exist for installed mods because they are removed with the mod that owns them.
+		command.CommandText = "SELECT mod_slug FROM mod_dependencies WHERE dependency_slug = $slug AND mod_slug <> $slug ORDER BY mod_slug;";
+		command.Parameters.AddWithValue("$slug", slug);
+
+		List<string> dependents = new();
+
+		using SqliteDataReader reader = command.ExecuteReader();
+
+		while (reader.Read())
+		{
+			dependents.Add(reader.GetString(0));
+		}
+
+		return dependents;
+	}
+
+	public void RecordInstall(InstalledMod mod, IReadOnlyList<InstalledFile> files, IReadOnlyList<string> dependencySlugs)
 	{
 		using SqliteConnection connection = Open();
 		using SqliteTransaction transaction = connection.BeginTransaction();
@@ -70,17 +91,19 @@ public sealed class SqliteInstallStore : IInstallStore
 		{
 			upsert.Transaction = transaction;
 			upsert.CommandText = """
-				INSERT INTO installed_mods (slug, version, package_type, installed_at)
-				VALUES ($slug, $version, $packageType, $installedAt)
+				INSERT INTO installed_mods (slug, version, package_type, installed_at, is_dependency)
+				VALUES ($slug, $version, $packageType, $installedAt, $isDependency)
 				ON CONFLICT(slug) DO UPDATE SET
 					version = excluded.version,
 					package_type = excluded.package_type,
-					installed_at = excluded.installed_at;
+					installed_at = excluded.installed_at,
+					is_dependency = excluded.is_dependency;
 				""";
 			upsert.Parameters.AddWithValue("$slug", mod.Slug);
 			upsert.Parameters.AddWithValue("$version", mod.Version);
 			upsert.Parameters.AddWithValue("$packageType", mod.PackageType.ToString());
 			upsert.Parameters.AddWithValue("$installedAt", mod.InstalledAt.ToString("O", CultureInfo.InvariantCulture));
+			upsert.Parameters.AddWithValue("$isDependency", mod.IsDependency ? 1 : 0);
 			upsert.ExecuteNonQuery();
 		}
 
@@ -100,6 +123,24 @@ public sealed class SqliteInstallStore : IInstallStore
 			insert.Parameters.AddWithValue("$path", file.Path);
 			insert.Parameters.AddWithValue("$slug", mod.Slug);
 			insert.Parameters.AddWithValue("$sha256", file.Sha256);
+			insert.ExecuteNonQuery();
+		}
+
+		using (SqliteCommand clearDependencies = connection.CreateCommand())
+		{
+			clearDependencies.Transaction = transaction;
+			clearDependencies.CommandText = "DELETE FROM mod_dependencies WHERE mod_slug = $slug;";
+			clearDependencies.Parameters.AddWithValue("$slug", mod.Slug);
+			clearDependencies.ExecuteNonQuery();
+		}
+
+		foreach (string dependencySlug in dependencySlugs.Distinct(StringComparer.OrdinalIgnoreCase))
+		{
+			using SqliteCommand insert = connection.CreateCommand();
+			insert.Transaction = transaction;
+			insert.CommandText = "INSERT INTO mod_dependencies (mod_slug, dependency_slug) VALUES ($slug, $dependency);";
+			insert.Parameters.AddWithValue("$slug", mod.Slug);
+			insert.Parameters.AddWithValue("$dependency", dependencySlug);
 			insert.ExecuteNonQuery();
 		}
 
@@ -131,6 +172,7 @@ public sealed class SqliteInstallStore : IInstallStore
 				Version = reader.GetString(1),
 				PackageType = Enum.Parse<PackageType>(reader.GetString(2)),
 				InstalledAt = DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+				IsDependency = reader.GetInt64(4) != 0,
 			});
 		}
 
@@ -182,34 +224,60 @@ public sealed class SqliteInstallStore : IInstallStore
 
 		using SqliteTransaction transaction = connection.BeginTransaction();
 
-		// Paths and slugs compare case-insensitively to match Windows file system behaviour.
-		Execute(connection, """
-			CREATE TABLE IF NOT EXISTS installed_mods (
-				slug         TEXT PRIMARY KEY COLLATE NOCASE,
-				version      TEXT NOT NULL,
-				package_type TEXT NOT NULL,
-				installed_at TEXT NOT NULL
-			);
-			""");
+		if (currentVersion < 1)
+		{
+			// Paths and slugs compare case-insensitively to match Windows file system behaviour.
+			Execute(connection, transaction, """
+				CREATE TABLE IF NOT EXISTS installed_mods (
+					slug         TEXT PRIMARY KEY COLLATE NOCASE,
+					version      TEXT NOT NULL,
+					package_type TEXT NOT NULL,
+					installed_at TEXT NOT NULL
+				);
+				""");
 
-		Execute(connection, """
-			CREATE TABLE IF NOT EXISTS installed_files (
-				path     TEXT NOT NULL COLLATE NOCASE,
-				mod_slug TEXT NOT NULL COLLATE NOCASE REFERENCES installed_mods(slug) ON DELETE CASCADE,
-				sha256   TEXT NOT NULL,
-				PRIMARY KEY (path, mod_slug)
-			);
-			""");
+			Execute(connection, transaction, """
+				CREATE TABLE IF NOT EXISTS installed_files (
+					path     TEXT NOT NULL COLLATE NOCASE,
+					mod_slug TEXT NOT NULL COLLATE NOCASE REFERENCES installed_mods(slug) ON DELETE CASCADE,
+					sha256   TEXT NOT NULL,
+					PRIMARY KEY (path, mod_slug)
+				);
+				""");
 
-		Execute(connection, "CREATE INDEX IF NOT EXISTS ix_installed_files_mod ON installed_files(mod_slug);");
-		Execute(connection, $"PRAGMA user_version = {SchemaVersion};");
+			Execute(connection, transaction, "CREATE INDEX IF NOT EXISTS ix_installed_files_mod ON installed_files(mod_slug);");
+		}
+
+		if (currentVersion < 2)
+		{
+			Execute(connection, transaction, "ALTER TABLE installed_mods ADD COLUMN is_dependency INTEGER NOT NULL DEFAULT 0;");
+
+			// The dependency slug has no foreign key because a mod can depend on something that is not installed.
+			Execute(connection, transaction, """
+				CREATE TABLE IF NOT EXISTS mod_dependencies (
+					mod_slug        TEXT NOT NULL COLLATE NOCASE REFERENCES installed_mods(slug) ON DELETE CASCADE,
+					dependency_slug TEXT NOT NULL COLLATE NOCASE,
+					PRIMARY KEY (mod_slug, dependency_slug)
+				);
+				""");
+
+			Execute(connection, transaction, "CREATE INDEX IF NOT EXISTS ix_mod_dependencies_dependency ON mod_dependencies(dependency_slug);");
+		}
+
+		Execute(connection, transaction, $"PRAGMA user_version = {SchemaVersion};");
 
 		transaction.Commit();
 	}
 
 	private static void Execute(SqliteConnection connection, string sql)
 	{
+		Execute(connection, null, sql);
+	}
+
+	private static void Execute(SqliteConnection connection, SqliteTransaction? transaction, string sql)
+	{
 		using SqliteCommand command = connection.CreateCommand();
+		command.Transaction = transaction;
 		command.CommandText = sql;
 		command.ExecuteNonQuery();
 	}

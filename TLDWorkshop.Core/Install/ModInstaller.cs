@@ -24,57 +24,53 @@ public sealed class ModInstaller : IModInstaller
 		return _store.GetInstalledMods();
 	}
 
-	public async Task<InstalledMod> InstallAsync(
+	public async Task<InstallResult> InstallAsync(
 		string slug,
 		string? version = null,
 		IProgress<DownloadProgress>? progress = null,
 		CancellationToken cancellationToken = default)
 	{
-		VersionDto versionInfo = await ResolveVersionAsync(slug, version, cancellationToken);
+		ModDetailsDto details = await _api.GetModAsync(slug, cancellationToken) ?? throw new ModNotFoundException(slug, null);
+		VersionDto versionInfo = await ResolveVersionAsync(details, version, cancellationToken);
 
-		string fileName = Path.GetFileName(versionInfo.File.Name);
+		// Everything that needs installing is worked out and approved first, before anything is downloaded or written.
+		List<ModDetailsDto> missing = await ResolveMissingDependenciesAsync(details, cancellationToken);
 
-		if (string.IsNullOrWhiteSpace(fileName))
+		if (missing.Count > 0)
 		{
-			throw new InvalidDataException($"The backend returned an unusable file name '{versionInfo.File.Name}'.");
+			DependencyInstallRequest request = new()
+			{
+				ModSlug = details.Slug,
+				ModName = details.Name,
+				Dependencies = missing.Select(m => new DependencyDto { Slug = m.Slug, Name = m.Name }).ToList(),
+			};
+
+			if (await _resolver.ResolveDependencyInstallAsync(request, cancellationToken) == DependencyInstallChoice.Cancel)
+			{
+				throw new InstallCancelledException();
+			}
 		}
 
-		// Everything is staged outside the Mods folder first, so a cancelled or failed install never leaves partial files in it.
-		string workFolder = Path.Combine(Path.GetTempPath(), "tldw-" + Guid.NewGuid().ToString("N"));
-		Directory.CreateDirectory(workFolder);
+		List<InstalledMod> installedDependencies = new();
+		string current = details.Slug;
 
 		try
 		{
-			string downloadPath = Path.Combine(workFolder, "download", fileName);
-			await _api.DownloadFileAsync(versionInfo.File, downloadPath, progress, cancellationToken);
-
-			List<PlannedFile> staged = await StageAsync(versionInfo.File, fileName, downloadPath, Path.Combine(workFolder, "staged"), cancellationToken);
-
-			// All questions are asked here, before the first write, so Cancel always leaves the Mods folder untouched.
-			InstallPlan plan = await PlanAsync(slug, staged, cancellationToken);
-
-			InstalledMod record = new()
+			foreach (ModDetailsDto dependency in missing)
 			{
-				Slug = slug,
-				Version = versionInfo.Version,
-				PackageType = versionInfo.File.PackageType,
-				InstalledAt = DateTimeOffset.UtcNow,
-			};
-
-			Apply(plan, record, Path.Combine(workFolder, "backup"));
-
-			foreach (string path in plan.ToDelete)
-			{
-				string target = TargetPath(path);
-				TryDeleteFile(target);
-				PruneEmptyDirectories(target);
+				current = dependency.Slug;
+				installedDependencies.Add(await InstallVersionAsync(dependency, dependency.Version, isDependency: true, progress, cancellationToken));
 			}
 
-			return record;
+			current = details.Slug;
+			InstalledMod mod = await InstallVersionAsync(details, versionInfo, isDependency: false, progress, cancellationToken);
+
+			return new InstallResult { Mod = mod, Dependencies = installedDependencies };
 		}
-		finally
+		catch (Exception ex) when (installedDependencies.Count > 0)
 		{
-			TryDeleteFolder(workFolder);
+			// Dependencies installed so far are valid on their own and stay, so the caller is told exactly what state things are in.
+			throw new PartialInstallException(current, installedDependencies.Select(m => m.Slug).ToList(), ex);
 		}
 	}
 
@@ -83,6 +79,19 @@ public sealed class ModInstaller : IModInstaller
 		if (_store.GetInstalledMod(slug) is null)
 		{
 			return false;
+		}
+
+		// Removing it is allowed, because the user may be about to remove the dependents too, but they should know first.
+		IReadOnlyList<string> dependents = _store.GetDependents(slug);
+
+		if (dependents.Count > 0)
+		{
+			DependentRemovalRequest request = new() { ModSlug = slug, Dependents = dependents };
+
+			if (await _resolver.ResolveDependentRemovalAsync(request, cancellationToken) == DependentRemovalChoice.Cancel)
+			{
+				throw new UninstallCancelledException();
+			}
 		}
 
 		RemovalState state = new();
@@ -170,19 +179,108 @@ public sealed class ModInstaller : IModInstaller
 		return planned;
 	}
 
-	private async Task<VersionDto> ResolveVersionAsync(string slug, string? version, CancellationToken cancellationToken)
+	private async Task<InstalledMod> InstallVersionAsync(
+		ModDetailsDto details,
+		VersionDto versionInfo,
+		bool isDependency,
+		IProgress<DownloadProgress>? progress,
+		CancellationToken cancellationToken)
+	{
+		string slug = details.Slug;
+		string fileName = Path.GetFileName(versionInfo.File.Name);
+
+		if (string.IsNullOrWhiteSpace(fileName))
+		{
+			throw new InvalidDataException($"The backend returned an unusable file name '{versionInfo.File.Name}'.");
+		}
+
+		// Everything is staged outside the Mods folder first, so a cancelled or failed install never leaves partial files in it.
+		string workFolder = Path.Combine(Path.GetTempPath(), "tldw-" + Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(workFolder);
+
+		try
+		{
+			string downloadPath = Path.Combine(workFolder, "download", fileName);
+			await _api.DownloadFileAsync(versionInfo.File, downloadPath, progress, cancellationToken);
+
+			List<PlannedFile> staged = await StageAsync(versionInfo.File, fileName, downloadPath, Path.Combine(workFolder, "staged"), cancellationToken);
+
+			// All file questions are asked here, before the first write, so Cancel always leaves the Mods folder untouched.
+			InstallPlan plan = await PlanAsync(slug, staged, cancellationToken);
+
+			InstalledMod record = new()
+			{
+				Slug = slug,
+				Version = versionInfo.Version,
+				PackageType = versionInfo.File.PackageType,
+				InstalledAt = DateTimeOffset.UtcNow,
+				IsDependency = isDependency,
+			};
+
+			Apply(plan, record, details.Dependencies.Select(d => d.Slug).ToList(), Path.Combine(workFolder, "backup"));
+
+			foreach (string path in plan.ToDelete)
+			{
+				string target = TargetPath(path);
+				TryDeleteFile(target);
+				PruneEmptyDirectories(target);
+			}
+
+			return record;
+		}
+		finally
+		{
+			TryDeleteFolder(workFolder);
+		}
+	}
+
+	private async Task<List<ModDetailsDto>> ResolveMissingDependenciesAsync(ModDetailsDto root, CancellationToken cancellationToken)
+	{
+		// Dependencies are added after their own dependencies, so installing in list order always satisfies what each mod needs.
+		List<ModDetailsDto> ordered = new();
+
+		// Seeding with the root and tracking everything seen is what stops circular dependencies from looping forever.
+		HashSet<string> visited = new(StringComparer.OrdinalIgnoreCase) { root.Slug };
+
+		await VisitAsync(root);
+
+		return ordered;
+
+		async Task VisitAsync(ModDetailsDto mod)
+		{
+			foreach (DependencyDto dependency in mod.Dependencies)
+			{
+				if (!visited.Add(dependency.Slug))
+				{
+					continue;
+				}
+
+				// An installed dependency is assumed to be satisfied, and its own dependencies were handled when it was installed.
+				if (_store.GetInstalledMod(dependency.Slug) is not null)
+				{
+					continue;
+				}
+
+				ModDetailsDto details = await _api.GetModAsync(dependency.Slug, cancellationToken)
+					?? throw new DependencyResolutionException(mod.Slug, dependency.Slug);
+
+				await VisitAsync(details);
+				ordered.Add(details);
+			}
+		}
+	}
+
+	private async Task<VersionDto> ResolveVersionAsync(ModDetailsDto details, string? version, CancellationToken cancellationToken)
 	{
 		if (version is null)
 		{
-			ModDetailsDto? details = await _api.GetModAsync(slug, cancellationToken);
-
-			return details?.Version ?? throw new ModNotFoundException(slug, null);
+			return details.Version;
 		}
 
-		ModVersionsDto? versions = await _api.GetModVersionsAsync(slug, cancellationToken);
+		ModVersionsDto? versions = await _api.GetModVersionsAsync(details.Slug, cancellationToken);
 		VersionDto? match = versions?.Versions.FirstOrDefault(v => string.Equals(v.Version, version, StringComparison.OrdinalIgnoreCase));
 
-		return match ?? throw new ModNotFoundException(slug, version);
+		return match ?? throw new ModNotFoundException(details.Slug, version);
 	}
 
 	private async Task<InstallPlan> PlanAsync(string slug, List<PlannedFile> staged, CancellationToken cancellationToken)
@@ -313,7 +411,7 @@ public sealed class ModInstaller : IModInstaller
 		return answer.Choice == RemovalConflictChoice.Delete;
 	}
 
-	private void Apply(InstallPlan plan, InstalledMod record, string backupFolder)
+	private void Apply(InstallPlan plan, InstalledMod record, IReadOnlyList<string> dependencySlugs, string backupFolder)
 	{
 		List<string> written = new();
 		List<(string Target, string Backup)> backups = new();
@@ -342,7 +440,7 @@ public sealed class ModInstaller : IModInstaller
 				.Select(f => new InstalledFile { Path = f.RelativePath, ModSlug = record.Slug, Sha256 = f.Sha256 })
 				.ToList();
 
-			_store.RecordInstall(record, files);
+			_store.RecordInstall(record, files, dependencySlugs);
 		}
 		catch
 		{

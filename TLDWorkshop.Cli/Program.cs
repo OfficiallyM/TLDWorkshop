@@ -64,6 +64,21 @@ catch (InstallCancelledException ex)
 	Console.Error.WriteLine(ex.Message);
 	return 1;
 }
+catch (UninstallCancelledException ex)
+{
+	Console.Error.WriteLine(ex.Message);
+	return 1;
+}
+catch (DependencyResolutionException ex)
+{
+	Console.Error.WriteLine(ex.Message);
+	return 1;
+}
+catch (PartialInstallException ex)
+{
+	Console.Error.WriteLine(ex.Message);
+	return 6;
+}
 catch (WorkshopApiException ex)
 {
 	Console.Error.WriteLine($"API error: {ex.Message}");
@@ -163,7 +178,6 @@ async Task<int> DownloadAsync(string slug, string? requestedVersion)
 
 	await api.DownloadFileAsync(version.File, destination, new ConsoleProgress());
 
-	Console.WriteLine();
 	Console.WriteLine($"Saved and verified: {Path.GetFullPath(destination)}");
 	return 0;
 }
@@ -172,10 +186,14 @@ async Task<int> InstallAsync(string slug, string? version)
 {
 	Console.WriteLine($"Installing {slug} {version ?? "(current version)"} into {modsFolder}");
 
-	InstalledMod mod = await installer.InstallAsync(slug, version, new ConsoleProgress());
+	InstallResult result = await installer.InstallAsync(slug, version, new ConsoleProgress());
 
-	Console.WriteLine();
-	Console.WriteLine($"Installed {mod.Slug} {mod.Version}.");
+	foreach (InstalledMod dependency in result.Dependencies)
+	{
+		Console.WriteLine($"Installed dependency {dependency.Slug} {dependency.Version}.");
+	}
+
+	Console.WriteLine($"Installed {result.Mod.Slug} {result.Mod.Version}.");
 	return 0;
 }
 
@@ -193,7 +211,8 @@ int ListInstalled()
 
 	foreach (InstalledMod mod in mods)
 	{
-		Console.WriteLine($"{mod.Slug,-30} {mod.Version,-12} {mod.PackageType,-4} {mod.InstalledAt.LocalDateTime}");
+		string marker = mod.IsDependency ? "  (dependency)" : string.Empty;
+		Console.WriteLine($"{mod.Slug,-30} {mod.Version,-12} {mod.PackageType,-4} {mod.InstalledAt.LocalDateTime}{marker}");
 	}
 
 	Console.WriteLine($"{mods.Count} installed in {modsFolder}.");
@@ -221,6 +240,12 @@ internal sealed class ConsoleProgress : IProgress<DownloadProgress>
 	public void Report(DownloadProgress value)
 	{
 		Console.Write($"\r{value.Fraction:P0} ({value.BytesReceived:N0} / {value.TotalBytes:N0} bytes)   ");
+
+		// Ends the line once the file is complete so the next message, or the next download, starts cleanly.
+		if (value.BytesReceived >= value.TotalBytes)
+		{
+			Console.WriteLine();
+		}
 	}
 }
 
@@ -259,6 +284,40 @@ internal sealed class ConsoleConflictResolver : IConflictResolver
 		};
 
 		return Task.FromResult(answer);
+	}
+
+	public Task<DependencyInstallChoice> ResolveDependencyInstallAsync(DependencyInstallRequest request, CancellationToken cancellationToken)
+	{
+		Console.WriteLine();
+		Console.WriteLine($"{request.ModName} needs {request.Dependencies.Count} other mod(s) that are not installed:");
+
+		foreach (DependencyDto dependency in request.Dependencies)
+		{
+			Console.WriteLine($"  {dependency.Name} ({dependency.Slug})");
+		}
+
+		Console.Write("  [i]nstall them all, or [c]ancel? ");
+
+		// Anything unrecognised, or no input at all, cancels because that is the safe answer.
+		DependencyInstallChoice choice = Console.ReadLine()?.Trim().ToLowerInvariant() == "i"
+			? DependencyInstallChoice.Install
+			: DependencyInstallChoice.Cancel;
+
+		return Task.FromResult(choice);
+	}
+
+	public Task<DependentRemovalChoice> ResolveDependentRemovalAsync(DependentRemovalRequest request, CancellationToken cancellationToken)
+	{
+		Console.WriteLine();
+		Console.WriteLine($"These installed mods depend on {request.ModSlug}: {string.Join(", ", request.Dependents)}");
+		Console.Write("  [r]emove it anyway, or [c]ancel? ");
+
+		// Anything unrecognised, or no input at all, cancels because that is the safe answer.
+		DependentRemovalChoice choice = Console.ReadLine()?.Trim().ToLowerInvariant() == "r"
+			? DependentRemovalChoice.Remove
+			: DependentRemovalChoice.Cancel;
+
+		return Task.FromResult(choice);
 	}
 
 	private static string Describe(InstallConflict conflict)
