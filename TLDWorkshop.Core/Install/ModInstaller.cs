@@ -1,0 +1,452 @@
+using System.IO.Compression;
+using TLDWorkshop.Core.Api;
+using TLDWorkshop.Core.Models;
+
+namespace TLDWorkshop.Core.Install;
+
+public sealed class ModInstaller : IModInstaller
+{
+	private readonly IWorkshopApiClient _api;
+	private readonly IInstallStore _store;
+	private readonly IConflictResolver _resolver;
+	private readonly string _modsFolder;
+
+	public ModInstaller(IWorkshopApiClient api, IInstallStore store, IConflictResolver resolver, string modsFolder)
+	{
+		_api = api;
+		_store = store;
+		_resolver = resolver;
+		_modsFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modsFolder));
+	}
+
+	public IReadOnlyList<InstalledMod> GetInstalledMods()
+	{
+		return _store.GetInstalledMods();
+	}
+
+	public async Task<InstalledMod> InstallAsync(
+		string slug,
+		string? version = null,
+		IProgress<DownloadProgress>? progress = null,
+		CancellationToken cancellationToken = default)
+	{
+		VersionDto versionInfo = await ResolveVersionAsync(slug, version, cancellationToken);
+
+		string fileName = Path.GetFileName(versionInfo.File.Name);
+
+		if (string.IsNullOrWhiteSpace(fileName))
+		{
+			throw new InvalidDataException($"The backend returned an unusable file name '{versionInfo.File.Name}'.");
+		}
+
+		// Everything is staged outside the Mods folder first, so a cancelled or failed install never leaves partial files in it.
+		string workFolder = Path.Combine(Path.GetTempPath(), "tldw-" + Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(workFolder);
+
+		try
+		{
+			string downloadPath = Path.Combine(workFolder, "download", fileName);
+			await _api.DownloadFileAsync(versionInfo.File, downloadPath, progress, cancellationToken);
+
+			List<PlannedFile> staged = await StageAsync(versionInfo.File, fileName, downloadPath, Path.Combine(workFolder, "staged"), cancellationToken);
+
+			// All questions are asked here, before the first write, so Cancel always leaves the Mods folder untouched.
+			InstallPlan plan = await PlanAsync(slug, staged, cancellationToken);
+
+			InstalledMod record = new()
+			{
+				Slug = slug,
+				Version = versionInfo.Version,
+				PackageType = versionInfo.File.PackageType,
+				InstalledAt = DateTimeOffset.UtcNow,
+			};
+
+			Apply(plan, record, Path.Combine(workFolder, "backup"));
+
+			foreach (string path in plan.ToDelete)
+			{
+				string target = TargetPath(path);
+				TryDeleteFile(target);
+				PruneEmptyDirectories(target);
+			}
+
+			return record;
+		}
+		finally
+		{
+			TryDeleteFolder(workFolder);
+		}
+	}
+
+	public async Task<bool> UninstallAsync(string slug, CancellationToken cancellationToken = default)
+	{
+		if (_store.GetInstalledMod(slug) is null)
+		{
+			return false;
+		}
+
+		RemovalState state = new();
+		List<string> toDelete = new();
+
+		foreach (InstalledFile file in _store.GetFiles(slug))
+		{
+			if (await ShouldDeleteAsync(file, state, cancellationToken))
+			{
+				toDelete.Add(file.Path);
+			}
+		}
+
+		// The records go first so a failed delete can never leave the database claiming files that no longer exist.
+		_store.RemoveMod(slug);
+
+		foreach (string path in toDelete)
+		{
+			string target = TargetPath(path);
+			TryDeleteFile(target);
+			PruneEmptyDirectories(target);
+		}
+
+		return true;
+	}
+
+	private static async Task<List<PlannedFile>> StageAsync(
+		FileDto file,
+		string fileName,
+		string downloadPath,
+		string stagingFolder,
+		CancellationToken cancellationToken)
+	{
+		List<PlannedFile> planned = new();
+
+		if (file.PackageType == PackageType.Dll)
+		{
+			planned.Add(new PlannedFile(fileName, downloadPath, file.Sha256.ToLowerInvariant()));
+			return planned;
+		}
+
+		Directory.CreateDirectory(stagingFolder);
+
+		string root = Path.GetFullPath(stagingFolder) + Path.DirectorySeparatorChar;
+		HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+
+		using ZipArchive archive = ZipFile.OpenRead(downloadPath);
+
+		foreach (ZipArchiveEntry entry in archive.Entries)
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+
+			// Directory entries have no name, and the directories get created when the files inside them are placed.
+			if (string.IsNullOrEmpty(entry.Name))
+			{
+				continue;
+			}
+
+			string stagedPath = Path.GetFullPath(Path.Combine(stagingFolder, entry.FullName));
+
+			// Rejects entries such as ../../x that would otherwise be written outside the extraction folder (zip-slip).
+			if (!stagedPath.StartsWith(root, StringComparison.Ordinal))
+			{
+				throw new InvalidDataException($"Archive entry '{entry.FullName}' points outside the extraction folder.");
+			}
+
+			string relativePath = Path.GetRelativePath(stagingFolder, stagedPath).Replace('\\', '/');
+
+			if (!seen.Add(relativePath))
+			{
+				throw new InvalidDataException($"Archive contains '{relativePath}' more than once.");
+			}
+
+			Directory.CreateDirectory(Path.GetDirectoryName(stagedPath)!);
+			entry.ExtractToFile(stagedPath, overwrite: false);
+
+			planned.Add(new PlannedFile(relativePath, stagedPath, await FileHasher.Sha256Async(stagedPath, cancellationToken)));
+		}
+
+		if (planned.Count == 0)
+		{
+			throw new InvalidDataException("The archive contains no files.");
+		}
+
+		return planned;
+	}
+
+	private async Task<VersionDto> ResolveVersionAsync(string slug, string? version, CancellationToken cancellationToken)
+	{
+		if (version is null)
+		{
+			ModDetailsDto? details = await _api.GetModAsync(slug, cancellationToken);
+
+			return details?.Version ?? throw new ModNotFoundException(slug, null);
+		}
+
+		ModVersionsDto? versions = await _api.GetModVersionsAsync(slug, cancellationToken);
+		VersionDto? match = versions?.Versions.FirstOrDefault(v => string.Equals(v.Version, version, StringComparison.OrdinalIgnoreCase));
+
+		return match ?? throw new ModNotFoundException(slug, version);
+	}
+
+	private async Task<InstallPlan> PlanAsync(string slug, List<PlannedFile> staged, CancellationToken cancellationToken)
+	{
+		InstallPlan plan = new();
+		bool overwriteAll = false;
+
+		foreach (PlannedFile file in staged)
+		{
+			string target = TargetPath(file.RelativePath);
+
+			plan.Tracked.Add(file);
+
+			if (!File.Exists(target))
+			{
+				plan.ToWrite.Add(file);
+				continue;
+			}
+
+			string existingHash = await FileHasher.Sha256Async(target, cancellationToken);
+
+			// Already identical on disk, so nothing is written and the client simply takes ownership of it.
+			if (existingHash == file.Sha256)
+			{
+				continue;
+			}
+
+			InstallConflict? conflict = Classify(slug, file.RelativePath, existingHash);
+
+			if (conflict is not null && !overwriteAll)
+			{
+				InstallConflictAnswer answer = await _resolver.ResolveInstallConflictAsync(conflict, cancellationToken);
+
+				if (answer.Choice == InstallConflictChoice.Cancel)
+				{
+					throw new InstallCancelledException();
+				}
+
+				overwriteAll = answer.ApplyToAll;
+			}
+
+			plan.ToWrite.Add(file);
+		}
+
+		// On an update, files the previous version owned that the new version no longer ships are removed.
+		HashSet<string> newPaths = new(plan.Tracked.Select(f => f.RelativePath), StringComparer.OrdinalIgnoreCase);
+		RemovalState state = new();
+
+		foreach (InstalledFile old in _store.GetFiles(slug))
+		{
+			if (!newPaths.Contains(old.Path) && await ShouldDeleteAsync(old, state, cancellationToken))
+			{
+				plan.ToDelete.Add(old.Path);
+			}
+		}
+
+		return plan;
+	}
+
+	private InstallConflict? Classify(string slug, string relativePath, string existingHash)
+	{
+		IReadOnlyList<InstalledFile> owners = _store.GetOwners(relativePath);
+
+		if (owners.Count == 0)
+		{
+			return new InstallConflict { RelativePath = relativePath, Kind = InstallConflictKind.Untracked };
+		}
+
+		List<string> others = owners
+			.Where(o => !string.Equals(o.ModSlug, slug, StringComparison.OrdinalIgnoreCase))
+			.Select(o => o.ModSlug)
+			.ToList();
+
+		if (others.Count > 0)
+		{
+			return new InstallConflict { RelativePath = relativePath, Kind = InstallConflictKind.OwnedByOtherMod, OtherOwners = others };
+		}
+
+		// Only this mod owns it, so overwriting is fine unless the user has edited it.
+		InstalledFile own = owners[0];
+
+		return own.Sha256 == existingHash
+			? null
+			: new InstallConflict { RelativePath = relativePath, Kind = InstallConflictKind.ModifiedSinceInstall };
+	}
+
+	private async Task<bool> ShouldDeleteAsync(InstalledFile file, RemovalState state, CancellationToken cancellationToken)
+	{
+		// Another mod still owns it, so only this mod's claim goes away.
+		bool sharedWithOthers = _store.GetOwners(file.Path)
+			.Any(o => !string.Equals(o.ModSlug, file.ModSlug, StringComparison.OrdinalIgnoreCase));
+
+		string target = TargetPath(file.Path);
+
+		if (sharedWithOthers || !File.Exists(target))
+		{
+			return false;
+		}
+
+		string currentHash = await FileHasher.Sha256Async(target, cancellationToken);
+
+		if (currentHash == file.Sha256)
+		{
+			return true;
+		}
+
+		// The file has been edited since install, so the user decides.
+		if (state.DeleteAll)
+		{
+			return true;
+		}
+
+		if (state.KeepAll)
+		{
+			return false;
+		}
+
+		RemovalConflictAnswer answer = await _resolver.ResolveRemovalConflictAsync(
+			new RemovalConflict { RelativePath = file.Path, ModSlug = file.ModSlug },
+			cancellationToken);
+
+		if (answer.ApplyToAll)
+		{
+			state.DeleteAll = answer.Choice == RemovalConflictChoice.Delete;
+			state.KeepAll = answer.Choice == RemovalConflictChoice.Keep;
+		}
+
+		return answer.Choice == RemovalConflictChoice.Delete;
+	}
+
+	private void Apply(InstallPlan plan, InstalledMod record, string backupFolder)
+	{
+		List<string> written = new();
+		List<(string Target, string Backup)> backups = new();
+
+		try
+		{
+			foreach (PlannedFile file in plan.ToWrite)
+			{
+				string target = TargetPath(file.RelativePath);
+				Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+				// Overwritten files are moved aside rather than replaced so a failure part way through can put them back.
+				if (File.Exists(target))
+				{
+					string backup = Path.Combine(backupFolder, file.RelativePath);
+					Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+					File.Move(target, backup);
+					backups.Add((target, backup));
+				}
+
+				File.Copy(file.StagedPath, target);
+				written.Add(target);
+			}
+
+			List<InstalledFile> files = plan.Tracked
+				.Select(f => new InstalledFile { Path = f.RelativePath, ModSlug = record.Slug, Sha256 = f.Sha256 })
+				.ToList();
+
+			_store.RecordInstall(record, files);
+		}
+		catch
+		{
+			Rollback(written, backups);
+			throw;
+		}
+	}
+
+	private static void Rollback(List<string> written, List<(string Target, string Backup)> backups)
+	{
+		foreach (string target in written)
+		{
+			TryDeleteFile(target);
+		}
+
+		foreach ((string target, string backup) in backups)
+		{
+			try
+			{
+				File.Move(backup, target, overwrite: true);
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				// Nothing more can be done, and it must not hide the exception that triggered the rollback.
+			}
+		}
+	}
+
+	private string TargetPath(string relativePath)
+	{
+		return Path.Combine(_modsFolder, relativePath);
+	}
+
+	private void PruneEmptyDirectories(string filePath)
+	{
+		string? directory = Path.GetDirectoryName(filePath);
+
+		while (directory is not null
+			&& directory.Length > _modsFolder.Length
+			&& directory.StartsWith(_modsFolder, StringComparison.OrdinalIgnoreCase))
+		{
+			if (Directory.Exists(directory))
+			{
+				if (Directory.EnumerateFileSystemEntries(directory).Any())
+				{
+					return;
+				}
+
+				try
+				{
+					Directory.Delete(directory);
+				}
+				catch (IOException)
+				{
+					return;
+				}
+			}
+
+			directory = Path.GetDirectoryName(directory);
+		}
+	}
+
+	private static void TryDeleteFile(string path)
+	{
+		try
+		{
+			File.Delete(path);
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			// A file that is locked, for example by the running game, is left behind rather than failing the whole operation.
+		}
+	}
+
+	private static void TryDeleteFolder(string path)
+	{
+		try
+		{
+			Directory.Delete(path, recursive: true);
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			// It is only a temporary folder, so leaving it behind is harmless.
+		}
+	}
+
+	private sealed record PlannedFile(string RelativePath, string StagedPath, string Sha256);
+
+	private sealed class InstallPlan
+	{
+		// Files to copy into the Mods folder.
+		public List<PlannedFile> ToWrite { get; } = new();
+
+		// Files recorded in the database as owned by the mod, which is every file the package ships.
+		public List<PlannedFile> Tracked { get; } = new();
+
+		// Relative paths to delete once the new version is in place.
+		public List<string> ToDelete { get; } = new();
+	}
+
+	private sealed class RemovalState
+	{
+		public bool DeleteAll { get; set; }
+
+		public bool KeepAll { get; set; }
+	}
+}

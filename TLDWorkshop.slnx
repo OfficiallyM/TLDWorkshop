@@ -1,0 +1,9 @@
+<Solution>
+  <Project Path="TLDWorkshop.Cli/Cli.csproj" Id="f85dc070-0795-48ae-835c-7c06d6bf2abf">
+    <BuildDependency Project="TLDWorkshop.Core/Core.csproj" />
+  </Project>
+  <Project Path="TLDWorkshop.Core/Core.csproj" Id="5646b41c-0b87-48a8-a3b0-710c711be1f1" />
+  <Project Path="TLDWorkshop.Ui/Ui.csproj">
+    <BuildDependency Project="TLDWorkshop.Core/Core.csproj" />
+  </Project>
+</Solution>

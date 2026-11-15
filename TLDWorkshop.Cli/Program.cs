@@ -1,0 +1,274 @@
+using TLDWorkshop.Core.Api;
+using TLDWorkshop.Core.Install;
+using TLDWorkshop.Core.Models;
+
+// Throwaway test harness for exercising Core, the real command structure comes later.
+const string DefaultBaseUrl = "https://localhost:7034/";
+
+string baseUrl = Environment.GetEnvironmentVariable("TLD_WORKSHOP_URL") ?? DefaultBaseUrl;
+
+// Defaults to a scratch folder so testing can never touch the real Mods folder by accident.
+string sandbox = Path.GetFullPath("sandbox");
+string modsFolder = Environment.GetEnvironmentVariable("TLD_MODS_DIR") ?? Path.Combine(sandbox, "Mods");
+string stateDatabase = Environment.GetEnvironmentVariable("TLD_STATE_DB") ?? Path.Combine(sandbox, "state.db");
+
+Directory.CreateDirectory(Path.GetDirectoryName(stateDatabase)!);
+
+using HttpClient http = new() { BaseAddress = new Uri(baseUrl) };
+IWorkshopApiClient api = new WorkshopApiClient(http);
+IModInstaller installer = new ModInstaller(api, new SqliteInstallStore(stateDatabase), new ConsoleConflictResolver(), modsFolder);
+
+if (args.Length == 0)
+{
+	PrintUsage();
+	return 1;
+}
+
+try
+{
+	switch (args[0].ToLowerInvariant())
+	{
+		case "list":
+			return await ListAsync();
+
+		case "info" when args.Length >= 2:
+			return await InfoAsync(args[1]);
+
+		case "versions" when args.Length >= 2:
+			return await VersionsAsync(args[1]);
+
+		case "download" when args.Length >= 2:
+			return await DownloadAsync(args[1], args.Length >= 3 ? args[2] : null);
+
+		case "install" when args.Length >= 2:
+			return await InstallAsync(args[1], args.Length >= 3 ? args[2] : null);
+
+		case "uninstall" when args.Length >= 2:
+			return await UninstallAsync(args[1]);
+
+		case "installed":
+			return ListInstalled();
+
+		default:
+			PrintUsage();
+			return 1;
+	}
+}
+catch (ModNotFoundException ex)
+{
+	Console.Error.WriteLine(ex.Message);
+	return 1;
+}
+catch (InstallCancelledException ex)
+{
+	Console.Error.WriteLine(ex.Message);
+	return 1;
+}
+catch (WorkshopApiException ex)
+{
+	Console.Error.WriteLine($"API error: {ex.Message}");
+	return 2;
+}
+catch (DownloadVerificationException ex)
+{
+	Console.Error.WriteLine($"Verification failed: {ex.Message}");
+	return 3;
+}
+catch (HttpRequestException ex)
+{
+	Console.Error.WriteLine($"Could not reach {baseUrl}: {ex.Message}");
+	return 4;
+}
+catch (InvalidDataException ex)
+{
+	Console.Error.WriteLine($"Bad package: {ex.Message}");
+	return 5;
+}
+
+async Task<int> ListAsync()
+{
+	ManifestDto manifest = await api.GetManifestAsync();
+
+	foreach (ManifestModDto mod in manifest.Mods)
+	{
+		Console.WriteLine($"{mod.Slug,-30} {mod.Name,-35} {mod.Version.Version} ({mod.Version.Type})");
+	}
+
+	Console.WriteLine($"{manifest.Mods.Count} mods.");
+	return 0;
+}
+
+async Task<int> InfoAsync(string slug)
+{
+	ModDetailsDto? mod = await api.GetModAsync(slug);
+
+	if (mod is null)
+	{
+		Console.Error.WriteLine($"No mod with slug '{slug}'.");
+		return 1;
+	}
+
+	Console.WriteLine($"{mod.Name} ({mod.Slug})");
+	Console.WriteLine($"Authors:      {string.Join(", ", mod.Authors)}");
+	Console.WriteLine($"Category:     {mod.Category ?? "none"}");
+	Console.WriteLine($"Version:      {mod.Version.Version} ({mod.Version.Type}, {mod.Version.Date}), {mod.VersionCount} total");
+	Console.WriteLine($"File:         {mod.Version.File.Name} [{mod.Version.File.PackageType}] {mod.Version.File.Size} bytes");
+	Console.WriteLine($"Dependencies: {(mod.Dependencies.Count == 0 ? "none" : string.Join(", ", mod.Dependencies.Select(d => d.Slug)))}");
+	Console.WriteLine(mod.Description);
+	return 0;
+}
+
+async Task<int> VersionsAsync(string slug)
+{
+	ModVersionsDto? versions = await api.GetModVersionsAsync(slug);
+
+	if (versions is null)
+	{
+		Console.Error.WriteLine($"No mod with slug '{slug}'.");
+		return 1;
+	}
+
+	foreach (VersionDto version in versions.Versions)
+	{
+		string marker = version.Version == versions.RecommendedVersion ? " *" : string.Empty;
+		Console.WriteLine($"{version.Version,-12} {version.Type,-6} {version.Date}{marker}");
+	}
+
+	return 0;
+}
+
+async Task<int> DownloadAsync(string slug, string? requestedVersion)
+{
+	VersionDto? version;
+
+	if (requestedVersion is null)
+	{
+		ModDetailsDto? mod = await api.GetModAsync(slug);
+		version = mod?.Version;
+	}
+	else
+	{
+		ModVersionsDto? versions = await api.GetModVersionsAsync(slug);
+		version = versions?.Versions.FirstOrDefault(v => string.Equals(v.Version, requestedVersion, StringComparison.OrdinalIgnoreCase));
+	}
+
+	if (version is null)
+	{
+		Console.Error.WriteLine($"Could not find '{slug}' {requestedVersion ?? "(current version)"}.");
+		return 1;
+	}
+
+	string destination = Path.Combine("downloads", version.File.Name);
+	Console.WriteLine($"Downloading {version.File.Name} ({version.Version})...");
+
+	await api.DownloadFileAsync(version.File, destination, new ConsoleProgress());
+
+	Console.WriteLine();
+	Console.WriteLine($"Saved and verified: {Path.GetFullPath(destination)}");
+	return 0;
+}
+
+async Task<int> InstallAsync(string slug, string? version)
+{
+	Console.WriteLine($"Installing {slug} {version ?? "(current version)"} into {modsFolder}");
+
+	InstalledMod mod = await installer.InstallAsync(slug, version, new ConsoleProgress());
+
+	Console.WriteLine();
+	Console.WriteLine($"Installed {mod.Slug} {mod.Version}.");
+	return 0;
+}
+
+async Task<int> UninstallAsync(string slug)
+{
+	bool removed = await installer.UninstallAsync(slug);
+
+	Console.WriteLine(removed ? $"Uninstalled {slug}." : $"{slug} is not installed.");
+	return removed ? 0 : 1;
+}
+
+int ListInstalled()
+{
+	IReadOnlyList<InstalledMod> mods = installer.GetInstalledMods();
+
+	foreach (InstalledMod mod in mods)
+	{
+		Console.WriteLine($"{mod.Slug,-30} {mod.Version,-12} {mod.PackageType,-4} {mod.InstalledAt.LocalDateTime}");
+	}
+
+	Console.WriteLine($"{mods.Count} installed in {modsFolder}.");
+	return 0;
+}
+
+void PrintUsage()
+{
+	Console.WriteLine("Usage: tldw <command>");
+	Console.WriteLine("  list");
+	Console.WriteLine("  info <slug>");
+	Console.WriteLine("  versions <slug>");
+	Console.WriteLine("  download <slug> [version]");
+	Console.WriteLine("  install <slug> [version]");
+	Console.WriteLine("  uninstall <slug>");
+	Console.WriteLine("  installed");
+	Console.WriteLine($"Backend: {baseUrl} (override with TLD_WORKSHOP_URL)");
+	Console.WriteLine($"Mods:    {modsFolder} (override with TLD_MODS_DIR)");
+	Console.WriteLine($"State:   {stateDatabase} (override with TLD_STATE_DB)");
+}
+
+// Progress<T> posts to the thread pool, which can print updates out of order or after the download ends, so this reports synchronously.
+internal sealed class ConsoleProgress : IProgress<DownloadProgress>
+{
+	public void Report(DownloadProgress value)
+	{
+		Console.Write($"\r{value.Fraction:P0} ({value.BytesReceived:N0} / {value.TotalBytes:N0} bytes)   ");
+	}
+}
+
+internal sealed class ConsoleConflictResolver : IConflictResolver
+{
+	public Task<InstallConflictAnswer> ResolveInstallConflictAsync(InstallConflict conflict, CancellationToken cancellationToken)
+	{
+		Console.WriteLine();
+		Console.WriteLine(Describe(conflict));
+		Console.Write("  [o]verwrite, overwrite [a]ll, or [c]ancel the install? ");
+
+		// Anything unrecognised, or no input at all, cancels because that is the safe answer.
+		InstallConflictAnswer answer = Console.ReadLine()?.Trim().ToLowerInvariant() switch
+		{
+			"o" => new InstallConflictAnswer { Choice = InstallConflictChoice.Overwrite },
+			"a" => new InstallConflictAnswer { Choice = InstallConflictChoice.Overwrite, ApplyToAll = true },
+			_ => new InstallConflictAnswer { Choice = InstallConflictChoice.Cancel },
+		};
+
+		return Task.FromResult(answer);
+	}
+
+	public Task<RemovalConflictAnswer> ResolveRemovalConflictAsync(RemovalConflict conflict, CancellationToken cancellationToken)
+	{
+		Console.WriteLine();
+		Console.WriteLine($"'{conflict.RelativePath}' has been changed since {conflict.ModSlug} installed it.");
+		Console.Write("  [d]elete, [k]eep, [da] delete all, or [ka] keep all? ");
+
+		// Anything unrecognised, or no input at all, keeps the file because that is the safe answer.
+		RemovalConflictAnswer answer = Console.ReadLine()?.Trim().ToLowerInvariant() switch
+		{
+			"d" => new RemovalConflictAnswer { Choice = RemovalConflictChoice.Delete },
+			"da" => new RemovalConflictAnswer { Choice = RemovalConflictChoice.Delete, ApplyToAll = true },
+			"ka" => new RemovalConflictAnswer { Choice = RemovalConflictChoice.Keep, ApplyToAll = true },
+			_ => new RemovalConflictAnswer { Choice = RemovalConflictChoice.Keep },
+		};
+
+		return Task.FromResult(answer);
+	}
+
+	private static string Describe(InstallConflict conflict)
+	{
+		return conflict.Kind switch
+		{
+			InstallConflictKind.Untracked => $"'{conflict.RelativePath}' already exists and was not installed by this client.",
+			InstallConflictKind.OwnedByOtherMod => $"'{conflict.RelativePath}' belongs to {string.Join(", ", conflict.OtherOwners)}.",
+			InstallConflictKind.ModifiedSinceInstall => $"'{conflict.RelativePath}' has been changed since it was installed.",
+			_ => $"'{conflict.RelativePath}' conflicts with an existing file.",
+		};
+	}
+}
