@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "Cli": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "TLD_MODS_DIR": "C:\\Users\\M\\Documents\\TheLongDrive\\Mods",
+        "TLD_STATE_DB": "C:\\Users\\M\\Documents\\TheLongDrive\\state.db"
+      }
+    }
+  }
+}

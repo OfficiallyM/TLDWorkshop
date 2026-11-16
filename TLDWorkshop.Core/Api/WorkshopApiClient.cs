@@ -34,6 +34,33 @@ public sealed class WorkshopApiClient : IWorkshopApiClient
 		return GetJsonAsync<ModVersionsDto>($"api/mods/{Uri.EscapeDataString(slug)}/versions", cancellationToken);
 	}
 
+	public async Task<LoaderPackageInfo?> GetLoaderPackageInfoAsync(LoaderRoot root, CancellationToken cancellationToken = default)
+	{
+		string url = $"api/loader/{root.ToString().ToLowerInvariant()}";
+
+		// A HEAD request returns the ETag and size without downloading the zip, which is what lets an unchanged package be skipped.
+		using HttpRequestMessage request = new(HttpMethod.Head, url);
+		using HttpResponseMessage response = await _http.SendAsync(request, cancellationToken);
+
+		// The backend answers 404 when the active release ships no files for this root.
+		if (response.StatusCode == HttpStatusCode.NotFound)
+		{
+			return null;
+		}
+
+		EnsureSuccess(response);
+
+		string? hash = response.Headers.ETag?.Tag.Trim('"');
+		long? size = response.Content.Headers.ContentLength;
+
+		if (string.IsNullOrEmpty(hash) || size is null)
+		{
+			throw new WorkshopApiException(response.StatusCode, $"{url} did not return the ETag and Content-Length headers the client needs.");
+		}
+
+		return new LoaderPackageInfo { Root = root, Url = url, Hash = hash, Size = size.Value };
+	}
+
 	public async Task DownloadFileAsync(
 		FileDto file,
 		string destinationPath,

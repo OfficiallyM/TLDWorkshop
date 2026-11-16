@@ -1,4 +1,5 @@
 using TLDWorkshop.Core.Api;
+using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Models;
 
@@ -16,7 +17,16 @@ Directory.CreateDirectory(Path.GetDirectoryName(stateDatabase)!);
 
 using HttpClient http = new() { BaseAddress = new Uri(baseUrl) };
 IWorkshopApiClient api = new WorkshopApiClient(http);
-IModInstaller installer = new ModInstaller(api, new SqliteInstallStore(stateDatabase), new ConsoleConflictResolver(), modsFolder);
+IInstallStore store = new SqliteInstallStore(stateDatabase);
+IConflictResolver resolver = new ConsoleConflictResolver();
+IModInstaller installer = new ModInstaller(api, store, resolver, modsFolder);
+
+GameInstall? install = GameCommands.Locate();
+if (install == null)
+{
+	Console.Error.WriteLine("Unable to locate game install.");
+	return 1;
+}
 
 if (args.Length == 0)
 {
@@ -48,6 +58,18 @@ try
 
 		case "installed":
 			return ListInstalled();
+
+		case "status":
+			return GameCommands.Status(args.Contains("--verbose"));
+
+		case "loader":
+			return await LoaderAsync(args.Length >= 2 ? args[1] : "status");
+
+		case "patch":
+			return GameCommands.Change(Path.Combine(sandbox, "backups"), args.Contains("--yes") || args.Contains("-y"), patching: true);
+
+		case "unpatch":
+			return GameCommands.Change(Path.Combine(sandbox, "backups"), args.Contains("--yes") || args.Contains("-y"), patching: false);
 
 		default:
 			PrintUsage();
@@ -219,6 +241,39 @@ int ListInstalled()
 	return 0;
 }
 
+async Task<int> LoaderAsync(string subcommand)
+{
+	switch (subcommand.ToLowerInvariant())
+	{
+		case "status":
+			foreach (LoaderRoot root in Enum.GetValues<LoaderRoot>())
+			{
+				LoaderPackageInfo? info = await api.GetLoaderPackageInfoAsync(root);
+				InstalledMod? local = store.GetInstalledMod(LoaderSlugs.For(root));
+
+				Console.WriteLine($"{root,-5} installed: {ShortHash(local?.Version),-14} backend: {ShortHash(info?.Hash)}");
+			}
+
+			Console.WriteLine($"Game folder: {install.InstallDirectory}");
+			Console.WriteLine($"Mods folder: {modsFolder}");
+			return 0;
+
+		case "install":
+			LoaderInstallResult result = await new LoaderInstaller(api, store, resolver, install.InstallDirectory, modsFolder).InstallAsync(new ConsoleProgress());
+
+			foreach (LoaderRootResult entry in result.Roots)
+			{
+				Console.WriteLine($"{entry.Root}: {entry.Outcome}");
+			}
+
+			return 0;
+
+		default:
+			PrintUsage();
+			return 1;
+	}
+}
+
 void PrintUsage()
 {
 	Console.WriteLine("Usage: tldw <command>");
@@ -229,9 +284,19 @@ void PrintUsage()
 	Console.WriteLine("  install <slug> [version]");
 	Console.WriteLine("  uninstall <slug>");
 	Console.WriteLine("  installed");
+	Console.WriteLine("  status [--verbose]");
+	Console.WriteLine("  loader [status|install]");
+	Console.WriteLine("  patch [--yes|-y]");
+	Console.WriteLine("  unpatch [--yes|-y]");
 	Console.WriteLine($"Backend: {baseUrl} (override with TLD_WORKSHOP_URL)");
 	Console.WriteLine($"Mods:    {modsFolder} (override with TLD_MODS_DIR)");
 	Console.WriteLine($"State:   {stateDatabase} (override with TLD_STATE_DB)");
+	Console.WriteLine($"Game:    {install?.InstallDirectory ?? ""}");
+}
+
+string ShortHash(string? hash)
+{
+	return hash is null ? "none" : hash[..Math.Min(12, hash.Length)];
 }
 
 // Progress<T> posts to the thread pool, which can print updates out of order or after the download ends, so this reports synchronously.
