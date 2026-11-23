@@ -1,7 +1,9 @@
+using TLDWorkshop.Cli;
 using TLDWorkshop.Core.Api;
 using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Models;
+using TLDWorkshop.Core.Setup;
 
 // Throwaway test harness for exercising Core, the real command structure comes later.
 const string DefaultBaseUrl = "https://localhost:7034/";
@@ -21,12 +23,10 @@ IInstallStore store = new SqliteInstallStore(stateDatabase);
 IConflictResolver resolver = new ConsoleConflictResolver();
 IModInstaller installer = new ModInstaller(api, store, resolver, modsFolder);
 
-GameInstall? install = GameCommands.Locate();
-if (install == null)
-{
-	Console.Error.WriteLine("Unable to locate game install.");
-	return 1;
-}
+IGameLocator locator = new SteamGameLocator();
+IGamePatchInspector inspector = new GamePatchInspector();
+IGamePatcher patcher = new GamePatcher(inspector, Path.Combine(sandbox, "backups"));
+ISetupService setup = new SetupService(store, resolver, locator, inspector, patcher, gameFolder => new LoaderInstaller(api, store, resolver, gameFolder, modsFolder));
 
 if (args.Length == 0)
 {
@@ -60,16 +60,16 @@ try
 			return ListInstalled();
 
 		case "status":
-			return GameCommands.Status(args.Contains("--verbose"));
+			return await StatusAsync(args.Contains("--verbose"), args.Contains("--check-updates"));
+
+		case "setup":
+		case "repair":
+		case "repatch":
+		case "remove":
+			return await SetupAsync(args[0].ToLowerInvariant());
 
 		case "loader":
 			return await LoaderAsync(args.Length >= 2 ? args[1] : "status");
-
-		case "patch":
-			return GameCommands.Change(Path.Combine(sandbox, "backups"), args.Contains("--yes") || args.Contains("-y"), patching: true);
-
-		case "unpatch":
-			return GameCommands.Change(Path.Combine(sandbox, "backups"), args.Contains("--yes") || args.Contains("-y"), patching: false);
 
 		default:
 			PrintUsage();
@@ -100,6 +100,43 @@ catch (PartialInstallException ex)
 {
 	Console.Error.WriteLine(ex.Message);
 	return 6;
+}
+catch (SetupBlockedException ex)
+{
+	Console.Error.WriteLine(ex.Message);
+
+	return ex.State switch
+	{
+		SetupState.UnsupportedBranch => 8,
+		SetupState.IncompatibleGame => 7,
+		_ => 1,
+	};
+}
+catch (SetupPartialException ex)
+{
+	Console.Error.WriteLine(ex.Message);
+	return 6;
+}
+catch (SetupCancelledException ex)
+{
+	Console.Error.WriteLine(ex.Message);
+	return 1;
+}
+catch (GamePatchException ex)
+{
+	Console.Error.WriteLine(ex.Message);
+
+	if (ex.InnerException is not null)
+	{
+		Console.Error.WriteLine($"  {ex.InnerException.Message}");
+	}
+
+	return 7;
+}
+catch (Exception ex) when (ex is IOException or BadImageFormatException)
+{
+	Console.Error.WriteLine($"Could not read or write the game files: {ex.Message}");
+	return 1;
 }
 catch (WorkshopApiException ex)
 {
@@ -241,8 +278,48 @@ int ListInstalled()
 	return 0;
 }
 
+async Task<int> StatusAsync(bool verbose, bool checkUpdates)
+{
+	SetupStatus status = await setup.GetStatusAsync();
+
+	GameCommands.Print(status, verbose);
+
+	if (checkUpdates)
+	{
+		Console.WriteLine($"Update:  {(await setup.IsLoaderUpdateAvailableAsync() ? "A new loader release is available" : "Already up-to-date")}");
+	}
+
+	return status.State == SetupState.GameNotFound ? 1 : 0;
+}
+
+async Task<int> SetupAsync(string action)
+{
+	// The game's assembly is not a file this client owns, so it asks first unless it has been told not to.
+	bool confirmGameEdit = !(args.Contains("--yes") || args.Contains("-y"));
+	ConsoleProgress progress = new();
+
+	SetupStatus status = action switch
+	{
+		"setup" => await setup.SetUpAsync(confirmGameEdit, progress),
+		"repair" => await setup.RepairAsync(confirmGameEdit, progress),
+		"repatch" => await setup.RepatchAsync(confirmGameEdit, progress),
+		_ => await setup.RemoveAsync(confirmGameEdit, progress),
+	};
+
+	GameCommands.Print(status, verbose: false);
+	return 0;
+}
+
 async Task<int> LoaderAsync(string subcommand)
 {
+	GameInstall? game = locator.Locate();
+
+	if (game is null)
+	{
+		Console.Error.WriteLine("Could not find The Long Drive in any Steam library.");
+		return 1;
+	}
+
 	switch (subcommand.ToLowerInvariant())
 	{
 		case "status":
@@ -254,12 +331,12 @@ async Task<int> LoaderAsync(string subcommand)
 				Console.WriteLine($"{root,-5} installed: {ShortHash(local?.Version),-14} backend: {ShortHash(info?.Hash)}");
 			}
 
-			Console.WriteLine($"Game folder: {install.InstallDirectory}");
+			Console.WriteLine($"Game folder: {game.InstallDirectory}");
 			Console.WriteLine($"Mods folder: {modsFolder}");
 			return 0;
 
 		case "install":
-			LoaderInstallResult result = await new LoaderInstaller(api, store, resolver, install.InstallDirectory, modsFolder).InstallAsync(new ConsoleProgress());
+			LoaderInstallResult result = await new LoaderInstaller(api, store, resolver, game.InstallDirectory, modsFolder).InstallAsync(new ConsoleProgress());
 
 			foreach (LoaderRootResult entry in result.Roots)
 			{
@@ -284,14 +361,16 @@ void PrintUsage()
 	Console.WriteLine("  install <slug> [version]");
 	Console.WriteLine("  uninstall <slug>");
 	Console.WriteLine("  installed");
-	Console.WriteLine("  status [--verbose]");
+	Console.WriteLine("  status [--verbose] [--check-updates]");
+	Console.WriteLine("  setup [--yes|-y]     install or update the loader, then patch the game");
+	Console.WriteLine("  repair [--yes|-y]    like setup, and also re-checks the loader files against their hashes");
+	Console.WriteLine("  repatch [--yes|-y]   patch the game only, for example after a game update");
+	Console.WriteLine("  remove [--yes|-y]    unpatch the game, then remove the loader files");
 	Console.WriteLine("  loader [status|install]");
-	Console.WriteLine("  patch [--yes|-y]");
-	Console.WriteLine("  unpatch [--yes|-y]");
 	Console.WriteLine($"Backend: {baseUrl} (override with TLD_WORKSHOP_URL)");
 	Console.WriteLine($"Mods:    {modsFolder} (override with TLD_MODS_DIR)");
 	Console.WriteLine($"State:   {stateDatabase} (override with TLD_STATE_DB)");
-	Console.WriteLine($"Game:    {install?.InstallDirectory ?? ""}");
+	Console.WriteLine($"Game:    {locator.Locate()?.InstallDirectory ?? "not found"}");
 }
 
 string ShortHash(string? hash)
@@ -300,8 +379,10 @@ string ShortHash(string? hash)
 }
 
 // Progress<T> posts to the thread pool, which can print updates out of order or after the download ends, so this reports synchronously.
-internal sealed class ConsoleProgress : IProgress<DownloadProgress>
+internal sealed class ConsoleProgress : IProgress<DownloadProgress>, IProgress<OperationProgress>
 {
+	private string? _lastHeader;
+
 	public void Report(DownloadProgress value)
 	{
 		Console.Write($"\r{value.Fraction:P0} ({value.BytesReceived:N0} / {value.TotalBytes:N0} bytes)   ");
@@ -310,6 +391,23 @@ internal sealed class ConsoleProgress : IProgress<DownloadProgress>
 		if (value.BytesReceived >= value.TotalBytes)
 		{
 			Console.WriteLine();
+		}
+	}
+
+	public void Report(OperationProgress value)
+	{
+		string header = $"[{value.Step}/{value.StepCount}] {value.Label}";
+
+		// The same step reports again for every chunk of its download, and the header should only be printed once.
+		if (header != _lastHeader)
+		{
+			Console.WriteLine(header);
+			_lastHeader = header;
+		}
+
+		if (value.Download is DownloadProgress download)
+		{
+			Report(download);
 		}
 	}
 }
@@ -381,6 +479,20 @@ internal sealed class ConsoleConflictResolver : IConflictResolver
 		DependentRemovalChoice choice = Console.ReadLine()?.Trim().ToLowerInvariant() == "r"
 			? DependentRemovalChoice.Remove
 			: DependentRemovalChoice.Cancel;
+
+		return Task.FromResult(choice);
+	}
+
+	public Task<GameEditChoice> ResolveGameEditAsync(GameEditRequest request, CancellationToken cancellationToken)
+	{
+		Console.WriteLine();
+		Console.WriteLine($"This will {(request.Kind == GameEditKind.Patch ? "patch" : "unpatch")} '{request.AssemblyPath}'.");
+		Console.Write("  Continue? [y/N] ");
+
+		// Anything unrecognised, or no input at all, cancels because that is the safe answer.
+		GameEditChoice choice = Console.ReadLine()?.Trim().ToLowerInvariant() == "y"
+			? GameEditChoice.Continue
+			: GameEditChoice.Cancel;
 
 		return Task.FromResult(choice);
 	}

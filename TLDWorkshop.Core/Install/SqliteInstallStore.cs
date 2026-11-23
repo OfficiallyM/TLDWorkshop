@@ -1,12 +1,13 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Models;
 
 namespace TLDWorkshop.Core.Install;
 
 public sealed class SqliteInstallStore : IInstallStore
 {
-	private const int SchemaVersion = 2;
+	private const int SchemaVersion = 3;
 
 	private readonly string _connectionString;
 
@@ -158,6 +159,56 @@ public sealed class SqliteInstallStore : IInstallStore
 		command.ExecuteNonQuery();
 	}
 
+	public PatchRecord? GetPatchRecord()
+	{
+		using SqliteConnection connection = Open();
+		using SqliteCommand command = connection.CreateCommand();
+		command.CommandText = "SELECT game_directory, branch, build_id, patched_at FROM game_patch WHERE id = 1;";
+
+		using SqliteDataReader reader = command.ExecuteReader();
+
+		if (!reader.Read())
+		{
+			return null;
+		}
+
+		return new PatchRecord
+		{
+			GameDirectory = reader.GetString(0),
+			Branch = Enum.Parse<GameBranch>(reader.GetString(1)),
+			BuildId = reader.IsDBNull(2) ? null : reader.GetString(2),
+			PatchedAt = DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+		};
+	}
+
+	public void RecordPatch(PatchRecord record)
+	{
+		using SqliteConnection connection = Open();
+		using SqliteCommand command = connection.CreateCommand();
+		command.CommandText = """
+			INSERT INTO game_patch (id, game_directory, branch, build_id, patched_at)
+			VALUES (1, $gameDirectory, $branch, $buildId, $patchedAt)
+			ON CONFLICT(id) DO UPDATE SET
+				game_directory = excluded.game_directory,
+				branch = excluded.branch,
+				build_id = excluded.build_id,
+				patched_at = excluded.patched_at;
+			""";
+		command.Parameters.AddWithValue("$gameDirectory", record.GameDirectory);
+		command.Parameters.AddWithValue("$branch", record.Branch.ToString());
+		command.Parameters.AddWithValue("$buildId", (object?)record.BuildId ?? DBNull.Value);
+		command.Parameters.AddWithValue("$patchedAt", record.PatchedAt.ToString("O", CultureInfo.InvariantCulture));
+		command.ExecuteNonQuery();
+	}
+
+	public void ClearPatchRecord()
+	{
+		using SqliteConnection connection = Open();
+		using SqliteCommand command = connection.CreateCommand();
+		command.CommandText = "DELETE FROM game_patch;";
+		command.ExecuteNonQuery();
+	}
+
 	private static List<InstalledMod> ReadMods(SqliteCommand command)
 	{
 		List<InstalledMod> mods = new();
@@ -262,6 +313,20 @@ public sealed class SqliteInstallStore : IInstallStore
 				""");
 
 			Execute(connection, transaction, "CREATE INDEX IF NOT EXISTS ix_mod_dependencies_dependency ON mod_dependencies(dependency_slug);");
+		}
+
+		if (currentVersion < 3)
+		{
+			// The id is pinned to 1 so the table can only ever hold the one record.
+			Execute(connection, transaction, """
+				CREATE TABLE IF NOT EXISTS game_patch (
+					id             INTEGER PRIMARY KEY CHECK (id = 1),
+					game_directory TEXT NOT NULL,
+					branch         TEXT NOT NULL,
+					build_id       TEXT,
+					patched_at     TEXT NOT NULL
+				);
+				""");
 		}
 
 		Execute(connection, transaction, $"PRAGMA user_version = {SchemaVersion};");

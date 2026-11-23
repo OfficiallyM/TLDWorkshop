@@ -10,4 +10,7 @@ public interface IConflictResolver
 	Task<DependencyInstallChoice> ResolveDependencyInstallAsync(DependencyInstallRequest request, CancellationToken cancellationToken);
 
 	Task<DependentRemovalChoice> ResolveDependentRemovalAsync(DependentRemovalRequest request, CancellationToken cancellationToken);
+
+	// Asked before the game's own assembly is patched or unpatched, because it is not a file this client owns.
+	Task<GameEditChoice> ResolveGameEditAsync(GameEditRequest request, CancellationToken cancellationToken);
 }

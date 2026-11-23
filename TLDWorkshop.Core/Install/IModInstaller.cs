@@ -1,5 +1,3 @@
-using TLDWorkshop.Core.Api;
-
 namespace TLDWorkshop.Core.Install;
 
 public interface IModInstaller
@@ -11,7 +9,7 @@ public interface IModInstaller
 	Task<InstallResult> InstallAsync(
 		string slug,
 		string? version = null,
-		IProgress<DownloadProgress>? progress = null,
+		IProgress<OperationProgress>? progress = null,
 		CancellationToken cancellationToken = default);
 
 	// Returns false if the mod was not installed. Throws UninstallCancelledException if the user backs out.

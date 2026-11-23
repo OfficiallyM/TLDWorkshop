@@ -28,7 +28,7 @@ public sealed class ModInstaller : IModInstaller
 	public async Task<InstallResult> InstallAsync(
 		string slug,
 		string? version = null,
-		IProgress<DownloadProgress>? progress = null,
+		IProgress<OperationProgress>? progress = null,
 		CancellationToken cancellationToken = default)
 	{
 		ModDetailsDto details = await _api.GetModAsync(slug, cancellationToken) ?? throw new ModNotFoundException(slug, null);
@@ -52,6 +52,9 @@ public sealed class ModInstaller : IModInstaller
 			}
 		}
 
+		// The mod itself is the last step, after every dependency it needs.
+		int stepCount = missing.Count + 1;
+
 		List<InstalledMod> installedDependencies = new();
 		string current = details.Slug;
 
@@ -60,11 +63,15 @@ public sealed class ModInstaller : IModInstaller
 			foreach (ModDetailsDto dependency in missing)
 			{
 				current = dependency.Slug;
-				installedDependencies.Add(await InstallVersionAsync(dependency, dependency.Version, isDependency: true, progress, cancellationToken));
+
+				StepProgress? dependencyStep = StepProgress.Start(progress, "Installing " + dependency.Name, installedDependencies.Count + 1, stepCount);
+				installedDependencies.Add(await InstallVersionAsync(dependency, dependency.Version, isDependency: true, dependencyStep, cancellationToken));
 			}
 
 			current = details.Slug;
-			InstalledMod mod = await InstallVersionAsync(details, versionInfo, isDependency: false, progress, cancellationToken);
+
+			StepProgress? modStep = StepProgress.Start(progress, "Installing " + details.Name, stepCount, stepCount);
+			InstalledMod mod = await InstallVersionAsync(details, versionInfo, isDependency: false, modStep, cancellationToken);
 
 			return new InstallResult { Mod = mod, Dependencies = installedDependencies };
 		}

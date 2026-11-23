@@ -18,4 +18,12 @@ public interface IInstallStore
 	void RecordInstall(InstalledMod mod, IReadOnlyList<InstalledFile> files, IReadOnlyList<string> dependencySlugs);
 
 	void RemoveMod(string slug);
+
+	// There is at most one record, because the client manages a single game install.
+	PatchRecord? GetPatchRecord();
+
+	// Replaces any existing record.
+	void RecordPatch(PatchRecord record);
+
+	void ClearPatchRecord();
 }
