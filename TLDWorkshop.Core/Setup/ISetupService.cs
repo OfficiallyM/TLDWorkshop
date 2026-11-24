@@ -26,6 +26,11 @@ public interface ISetupService
 		IProgress<OperationProgress>? progress = null,
 		CancellationToken cancellationToken = default);
 
+	// Repatches without asking, but only if the auto re-patch setting is on and a game update has undone the patch. Otherwise the status is returned unchanged.
+	Task<SetupStatus> ApplyAutoRepatchAsync(
+		IProgress<OperationProgress>? progress = null,
+		CancellationToken cancellationToken = default);
+
 	// Patches the game and touches nothing else, for when a game update has undone the patch.
 	Task<SetupStatus> RepatchAsync(
 		bool confirmGameEdit = true,

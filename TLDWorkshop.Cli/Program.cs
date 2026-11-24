@@ -4,29 +4,27 @@ using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Models;
 using TLDWorkshop.Core.Setup;
+using TLDWorkshop.Core.Settings;
 
 // Throwaway test harness for exercising Core, the real command structure comes later.
-const string DefaultBaseUrl = "https://localhost:7034/";
+Uri baseUrl = BackendDefaults.Resolve();
+ClientPaths paths = ClientPaths.ForCurrentUser();
 
-string baseUrl = Environment.GetEnvironmentVariable("TLD_WORKSHOP_URL") ?? DefaultBaseUrl;
+paths.EnsureDataFolder();
 
-// Defaults to a scratch folder so testing can never touch the real Mods folder by accident.
-string sandbox = Path.GetFullPath("sandbox");
-string modsFolder = Environment.GetEnvironmentVariable("TLD_MODS_DIR") ?? Path.Combine(sandbox, "Mods");
-string stateDatabase = Environment.GetEnvironmentVariable("TLD_STATE_DB") ?? Path.Combine(sandbox, "state.db");
-
-Directory.CreateDirectory(Path.GetDirectoryName(stateDatabase)!);
-
-using HttpClient http = new() { BaseAddress = new Uri(baseUrl) };
+using HttpClient http = new() { BaseAddress = baseUrl };
 IWorkshopApiClient api = new WorkshopApiClient(http);
-IInstallStore store = new SqliteInstallStore(stateDatabase);
+IInstallStore store = new SqliteInstallStore(paths.StateDatabase);
 IConflictResolver resolver = new ConsoleConflictResolver();
-IModInstaller installer = new ModInstaller(api, store, resolver, modsFolder);
+ISettingsService settings = new SettingsService(new JsonSettingsStore(paths.SettingsFile));
 
 IGameLocator locator = new SteamGameLocator();
 IGamePatchInspector inspector = new GamePatchInspector();
-IGamePatcher patcher = new GamePatcher(inspector, Path.Combine(sandbox, "backups"));
-ISetupService setup = new SetupService(store, resolver, locator, inspector, patcher, gameFolder => new LoaderInstaller(api, store, resolver, gameFolder, modsFolder));
+IGamePatcher patcher = new GamePatcher(inspector, paths.BackupFolder);
+ISetupService setup = new SetupService(store, resolver, locator, inspector, patcher, settings, gameFolder => new LoaderInstaller(api, store, resolver, gameFolder, RequireModsFolder(gameFolder)));
+
+// Created on first use, because on Linux the mods folder cannot be worked out until the game has been found.
+IModInstaller? installerInstance = null;
 
 if (args.Length == 0)
 {
@@ -67,6 +65,9 @@ try
 		case "repatch":
 		case "remove":
 			return await SetupAsync(args[0].ToLowerInvariant());
+
+		case "config":
+			return ConfigCommands.Run(settings, args.Skip(1).ToArray());
 
 		case "loader":
 			return await LoaderAsync(args.Length >= 2 ? args[1] : "status");
@@ -159,6 +160,24 @@ catch (InvalidDataException ex)
 	return 5;
 }
 
+string RequireModsFolder(string? gameFolder)
+{
+	return paths.ModsFolder(gameFolder)
+		?? throw new SetupBlockedException(SetupState.GameNotFound, "Could not find The Long Drive in any Steam library, and its mods folder cannot be worked out without it.");
+}
+
+string CurrentModsFolder()
+{
+	return RequireModsFolder(locator.Locate()?.InstallDirectory);
+}
+
+IModInstaller GetInstaller()
+{
+	installerInstance ??= new ModInstaller(api, store, resolver, CurrentModsFolder());
+
+	return installerInstance;
+}
+
 async Task<int> ListAsync()
 {
 	ManifestDto manifest = await api.GetManifestAsync();
@@ -243,9 +262,9 @@ async Task<int> DownloadAsync(string slug, string? requestedVersion)
 
 async Task<int> InstallAsync(string slug, string? version)
 {
-	Console.WriteLine($"Installing {slug} {version ?? "(current version)"} into {modsFolder}");
+	Console.WriteLine($"Installing {slug} {version ?? "(current version)"} into {CurrentModsFolder()}");
 
-	InstallResult result = await installer.InstallAsync(slug, version, new ConsoleProgress());
+	InstallResult result = await GetInstaller().InstallAsync(slug, version, new ConsoleProgress());
 
 	foreach (InstalledMod dependency in result.Dependencies)
 	{
@@ -258,7 +277,7 @@ async Task<int> InstallAsync(string slug, string? version)
 
 async Task<int> UninstallAsync(string slug)
 {
-	bool removed = await installer.UninstallAsync(slug);
+	bool removed = await GetInstaller().UninstallAsync(slug);
 
 	Console.WriteLine(removed ? $"Uninstalled {slug}." : $"{slug} is not installed.");
 	return removed ? 0 : 1;
@@ -266,7 +285,7 @@ async Task<int> UninstallAsync(string slug)
 
 int ListInstalled()
 {
-	IReadOnlyList<InstalledMod> mods = installer.GetInstalledMods();
+	IReadOnlyList<InstalledMod> mods = GetInstaller().GetInstalledMods();
 
 	foreach (InstalledMod mod in mods)
 	{
@@ -274,7 +293,7 @@ int ListInstalled()
 		Console.WriteLine($"{mod.Slug,-30} {mod.Version,-12} {mod.PackageType,-4} {mod.InstalledAt.LocalDateTime}{marker}");
 	}
 
-	Console.WriteLine($"{mods.Count} installed in {modsFolder}.");
+	Console.WriteLine($"{mods.Count} installed in {CurrentModsFolder()}.");
 	return 0;
 }
 
@@ -286,7 +305,7 @@ async Task<int> StatusAsync(bool verbose, bool checkUpdates)
 
 	if (checkUpdates)
 	{
-		Console.WriteLine($"Update:  {(await setup.IsLoaderUpdateAvailableAsync() ? "A new loader release is available" : "Already up-to-date")}");
+		Console.WriteLine($"Update:  {(await setup.IsLoaderUpdateAvailableAsync() ? "a newer loader release is available" : "the loader matches the backend")}");
 	}
 
 	return status.State == SetupState.GameNotFound ? 1 : 0;
@@ -302,6 +321,7 @@ async Task<int> SetupAsync(string action)
 	{
 		"setup" => await setup.SetUpAsync(confirmGameEdit, progress),
 		"repair" => await setup.RepairAsync(confirmGameEdit, progress),
+		"repatch" when args.Contains("--auto") => await setup.ApplyAutoRepatchAsync(progress),
 		"repatch" => await setup.RepatchAsync(confirmGameEdit, progress),
 		_ => await setup.RemoveAsync(confirmGameEdit, progress),
 	};
@@ -332,11 +352,11 @@ async Task<int> LoaderAsync(string subcommand)
 			}
 
 			Console.WriteLine($"Game folder: {game.InstallDirectory}");
-			Console.WriteLine($"Mods folder: {modsFolder}");
+			Console.WriteLine($"Mods folder: {RequireModsFolder(game.InstallDirectory)}");
 			return 0;
 
 		case "install":
-			LoaderInstallResult result = await new LoaderInstaller(api, store, resolver, game.InstallDirectory, modsFolder).InstallAsync(new ConsoleProgress());
+			LoaderInstallResult result = await new LoaderInstaller(api, store, resolver, game.InstallDirectory, RequireModsFolder(game.InstallDirectory)).InstallAsync(new ConsoleProgress());
 
 			foreach (LoaderRootResult entry in result.Roots)
 			{
@@ -365,11 +385,13 @@ void PrintUsage()
 	Console.WriteLine("  setup [--yes|-y]     install or update the loader, then patch the game");
 	Console.WriteLine("  repair [--yes|-y]    like setup, and also re-checks the loader files against their hashes");
 	Console.WriteLine("  repatch [--yes|-y]   patch the game only, for example after a game update");
+	Console.WriteLine("  repatch --auto       the same, but only if the autoRepatch setting is on and the patch was undone");
 	Console.WriteLine("  remove [--yes|-y]    unpatch the game, then remove the loader files");
+	Console.WriteLine("  config [list|get <key>|set <key> <value>|reset <key>]");
 	Console.WriteLine("  loader [status|install]");
-	Console.WriteLine($"Backend: {baseUrl} (override with TLD_WORKSHOP_URL)");
-	Console.WriteLine($"Mods:    {modsFolder} (override with TLD_MODS_DIR)");
-	Console.WriteLine($"State:   {stateDatabase} (override with TLD_STATE_DB)");
+	Console.WriteLine($"Backend: {baseUrl} (override with {BackendDefaults.UrlOverrideVariable})");
+	Console.WriteLine($"Data:    {paths.DataFolder}");
+	Console.WriteLine($"Mods:    {paths.ModsFolder(locator.Locate()?.InstallDirectory) ?? "needs the game to be found first"}");
 	Console.WriteLine($"Game:    {locator.Locate()?.InstallDirectory ?? "not found"}");
 }
 

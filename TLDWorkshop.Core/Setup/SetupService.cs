@@ -1,6 +1,7 @@
 using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Models;
+using TLDWorkshop.Core.Settings;
 
 namespace TLDWorkshop.Core.Setup;
 
@@ -14,6 +15,7 @@ public sealed class SetupService : ISetupService
 	private readonly IGameLocator _locator;
 	private readonly IGamePatchInspector _inspector;
 	private readonly IGamePatcher _patcher;
+	private readonly ISettingsService _settings;
 	private readonly Func<string, ILoaderInstaller> _loaderFactory;
 
 	// Two operations editing the same game at once could leave it half changed, so a second caller is turned away instead of queued.
@@ -26,6 +28,7 @@ public sealed class SetupService : ISetupService
 		IGameLocator locator,
 		IGamePatchInspector inspector,
 		IGamePatcher patcher,
+		ISettingsService settings,
 		Func<string, ILoaderInstaller> loaderFactory)
 	{
 		_store = store;
@@ -33,6 +36,7 @@ public sealed class SetupService : ISetupService
 		_locator = locator;
 		_inspector = inspector;
 		_patcher = patcher;
+		_settings = settings;
 		_loaderFactory = loaderFactory;
 	}
 
@@ -91,6 +95,21 @@ public sealed class SetupService : ISetupService
 		CancellationToken cancellationToken = default)
 	{
 		return RunExclusiveAsync(() => SetUpCoreAsync(repair: true, confirmGameEdit, progress, cancellationToken), cancellationToken);
+	}
+
+	public async Task<SetupStatus> ApplyAutoRepatchAsync(
+		IProgress<OperationProgress>? progress = null,
+		CancellationToken cancellationToken = default)
+	{
+		SetupStatus status = await GetStatusAsync(cancellationToken);
+
+		// Having turned the setting on is the user's consent to editing the game's assembly, which is why this is the one path that does not ask.
+		if (status.State != SetupState.NeedsRepatch || !_settings.Get(SettingDefinitions.AutoRepatch))
+		{
+			return status;
+		}
+
+		return await RepatchAsync(confirmGameEdit: false, progress, cancellationToken);
 	}
 
 	public Task<SetupStatus> RepatchAsync(
