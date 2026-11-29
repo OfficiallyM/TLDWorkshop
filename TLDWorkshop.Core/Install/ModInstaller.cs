@@ -8,14 +8,14 @@ public sealed class ModInstaller : IModInstaller
 {
 	private readonly IWorkshopApiClient _api;
 	private readonly IInstallStore _store;
-	private readonly IConflictResolver _resolver;
+	private readonly IUserPrompter _prompter;
 	private readonly string _modsFolder;
 
-	public ModInstaller(IWorkshopApiClient api, IInstallStore store, IConflictResolver resolver, string modsFolder)
+	public ModInstaller(IWorkshopApiClient api, IInstallStore store, IUserPrompter prompter, string modsFolder)
 	{
 		_api = api;
 		_store = store;
-		_resolver = resolver;
+		_prompter = prompter;
 		_modsFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modsFolder));
 	}
 
@@ -46,7 +46,7 @@ public sealed class ModInstaller : IModInstaller
 				Dependencies = missing.Select(m => new DependencyDto { Slug = m.Slug, Name = m.Name }).ToList(),
 			};
 
-			if (await _resolver.ResolveDependencyInstallAsync(request, cancellationToken) == DependencyInstallChoice.Cancel)
+			if (await _prompter.ResolveDependencyInstallAsync(request, cancellationToken) == DependencyInstallChoice.Cancel)
 			{
 				throw new InstallCancelledException();
 			}
@@ -96,7 +96,7 @@ public sealed class ModInstaller : IModInstaller
 		{
 			DependentRemovalRequest request = new() { ModSlug = slug, Dependents = dependents };
 
-			if (await _resolver.ResolveDependentRemovalAsync(request, cancellationToken) == DependentRemovalChoice.Cancel)
+			if (await _prompter.ResolveDependentRemovalAsync(request, cancellationToken) == DependentRemovalChoice.Cancel)
 			{
 				throw new UninstallCancelledException();
 			}
@@ -338,7 +338,7 @@ public sealed class ModInstaller : IModInstaller
 
 			if (conflict is not null && !overwriteAll)
 			{
-				InstallConflictAnswer answer = await _resolver.ResolveInstallConflictAsync(conflict, cancellationToken);
+				InstallConflictAnswer answer = await _prompter.ResolveInstallConflictAsync(conflict, cancellationToken);
 
 				if (answer.Choice == InstallConflictChoice.Cancel)
 				{
@@ -424,7 +424,7 @@ public sealed class ModInstaller : IModInstaller
 			return false;
 		}
 
-		RemovalConflictAnswer answer = await _resolver.ResolveRemovalConflictAsync(
+		RemovalConflictAnswer answer = await _prompter.ResolveRemovalConflictAsync(
 			new RemovalConflict { RelativePath = file.Path, ModSlug = file.ModSlug },
 			cancellationToken);
 

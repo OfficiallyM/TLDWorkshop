@@ -7,7 +7,7 @@ internal static class CliOptions
 {
 	public static Option<bool> Yes()
 	{
-		return new Option<bool>("--yes", "-y") { Description = "Answer yes to confirmations, such as installing dependencies or editing the game's assembly." };
+		return new Option<bool>("--yes", "-y") { Description = "Answer yes to confirmations, such as installing dependencies, editing the game's assembly or installing from a link." };
 	}
 
 	public static Option<bool> Overwrite()

@@ -16,7 +16,7 @@ internal static class CliRunner
 		{
 			ServiceCollection services = new();
 
-			services.AddSingleton<IConflictResolver>(new ConsoleConflictResolver(policy));
+			services.AddSingleton<IUserPrompter>(new ConsolePrompter(policy));
 			services.AddWorkshopCore(ClientPaths.ForCurrentUser(), BackendDefaults.Resolve());
 
 			await using ServiceProvider provider = services.BuildServiceProvider();
@@ -25,12 +25,18 @@ internal static class CliRunner
 		}
 		catch (Exception ex)
 		{
-			FailureInfo failure = FailureClassifier.Classify(ex);
-
-			// Anything unexpected gets its full detail, because a bare message would make a bug in the client impossible to report.
-			Console.Error.WriteLine(failure.IsExpected ? failure.Message : ex.ToString());
-
-			return failure.ExitCode;
+			return Report(ex);
 		}
+	}
+
+	// Prints a failure and returns its exit code, for commands that carry on to the next item instead of stopping at the first failure.
+	public static int Report(Exception exception)
+	{
+		FailureInfo failure = FailureClassifier.Classify(exception);
+
+		// Anything unexpected gets its full detail, because a bare message would make a bug in the client impossible to report.
+		Console.Error.WriteLine(failure.IsExpected ? failure.Message : exception.ToString());
+
+		return failure.ExitCode;
 	}
 }

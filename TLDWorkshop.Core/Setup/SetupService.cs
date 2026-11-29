@@ -11,7 +11,7 @@ public sealed class SetupService : ISetupService
 	private const string UnpatchingLabel = "Unpatching the game";
 
 	private readonly IInstallStore _store;
-	private readonly IConflictResolver _resolver;
+	private readonly IUserPrompter _prompter;
 	private readonly IGameLocator _locator;
 	private readonly IGamePatchInspector _inspector;
 	private readonly IGamePatcher _patcher;
@@ -24,7 +24,7 @@ public sealed class SetupService : ISetupService
 	// The factory takes the game folder, so the loader is always installed into the same game that is being patched.
 	public SetupService(
 		IInstallStore store,
-		IConflictResolver resolver,
+		IUserPrompter prompter,
 		IGameLocator locator,
 		IGamePatchInspector inspector,
 		IGamePatcher patcher,
@@ -32,7 +32,7 @@ public sealed class SetupService : ISetupService
 		Func<string, ILoaderInstaller> loaderFactory)
 	{
 		_store = store;
-		_resolver = resolver;
+		_prompter = prompter;
 		_locator = locator;
 		_inspector = inspector;
 		_patcher = patcher;
@@ -300,7 +300,7 @@ public sealed class SetupService : ISetupService
 	{
 		GameEditRequest request = new() { Kind = kind, AssemblyPath = game.GameAssemblyPath };
 
-		if (await _resolver.ResolveGameEditAsync(request, cancellationToken) == GameEditChoice.Cancel)
+		if (await _prompter.ResolveGameEditAsync(request, cancellationToken) == GameEditChoice.Cancel)
 		{
 			throw new SetupCancelledException();
 		}

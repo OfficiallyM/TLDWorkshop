@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TLDWorkshop.Core.Api;
 using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Install;
+using TLDWorkshop.Core.Links;
 using TLDWorkshop.Core.Settings;
 using TLDWorkshop.Core.Setup;
 
@@ -9,7 +10,7 @@ namespace TLDWorkshop.Core;
 
 public static class ServiceCollectionExtensions
 {
-	// Everything except IConflictResolver is registered here, because only the host knows how to ask its user a question.
+	// Everything except IUserPrompter is registered here, because only the host knows how to ask its user a question.
 	public static IServiceCollection AddWorkshopCore(this IServiceCollection services, ClientPaths paths, Uri backendUrl)
 	{
 		services.AddSingleton(paths);
@@ -33,24 +34,35 @@ public static class ServiceCollectionExtensions
 		services.AddSingleton<IModInstaller>(provider => new ModInstaller(
 			provider.GetRequiredService<IWorkshopApiClient>(),
 			provider.GetRequiredService<IInstallStore>(),
-			provider.GetRequiredService<IConflictResolver>(),
+			provider.GetRequiredService<IUserPrompter>(),
 			RequireModsFolder(paths, provider.GetRequiredService<IGameLocator>().Locate()?.InstallDirectory)));
 
 		services.AddSingleton<ISetupService>(provider =>
 		{
 			IWorkshopApiClient api = provider.GetRequiredService<IWorkshopApiClient>();
 			IInstallStore store = provider.GetRequiredService<IInstallStore>();
-			IConflictResolver resolver = provider.GetRequiredService<IConflictResolver>();
+			IUserPrompter prompter = provider.GetRequiredService<IUserPrompter>();
 
 			return new SetupService(
 				store,
-				resolver,
+				prompter,
 				provider.GetRequiredService<IGameLocator>(),
 				provider.GetRequiredService<IGamePatchInspector>(),
 				provider.GetRequiredService<IGamePatcher>(),
 				provider.GetRequiredService<ISettingsService>(),
-				gameFolder => new LoaderInstaller(api, store, resolver, gameFolder, RequireModsFolder(paths, gameFolder)));
+				gameFolder => new LoaderInstaller(api, store, prompter, gameFolder, RequireModsFolder(paths, gameFolder)));
 		});
+
+		services.AddSingleton<ILinkRelay>(_ => new LinkRelay(paths));
+
+		// The installer is created on demand, so a game that cannot be found is reported by the setup status and not by building this.
+		services.AddSingleton<IInstallLinkHandler>(provider => new InstallLinkHandler(
+			provider.GetRequiredService<IWorkshopApiClient>(),
+			provider.GetRequiredService<IInstallStore>(),
+			provider.GetRequiredService<ISettingsService>(),
+			provider.GetRequiredService<ISetupService>(),
+			provider.GetRequiredService<IUserPrompter>(),
+			() => provider.GetRequiredService<IModInstaller>()));
 
 		return services;
 	}

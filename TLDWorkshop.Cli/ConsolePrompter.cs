@@ -1,17 +1,18 @@
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Models;
+using TLDWorkshop.Core.Setup;
 
 namespace TLDWorkshop.Cli;
 
 // Questions and notes go to standard error, so standard output only ever carries the result of the command.
-internal sealed class ConsoleConflictResolver : IConflictResolver
+internal sealed class ConsolePrompter : IUserPrompter
 {
 	private readonly PromptPolicy _policy;
 
 	// Nobody can answer when input is redirected, so every question falls back to the safe answer instead of waiting forever.
 	private readonly bool _canAsk = !Console.IsInputRedirected;
 
-	public ConsoleConflictResolver(PromptPolicy policy)
+	public ConsolePrompter(PromptPolicy policy)
 	{
 		_policy = policy;
 	}
@@ -140,6 +141,68 @@ internal sealed class ConsoleConflictResolver : IConflictResolver
 
 		// Anything unrecognised, or no input at all, cancels because that is the safe answer.
 		return Task.FromResult(Console.ReadLine()?.Trim().ToLowerInvariant() == "y" ? GameEditChoice.Continue : GameEditChoice.Cancel);
+	}
+
+	public Task<WebInstallChoice> ResolveWebInstallAsync(WebInstallRequest request, CancellationToken cancellationToken)
+	{
+		string authors = request.Authors.Count > 0 ? $" by {string.Join(", ", request.Authors)}" : string.Empty;
+
+		Console.Error.WriteLine();
+		Console.Error.WriteLine($"The website asked to install {request.ModName} ({request.ModSlug}) {request.Version}{authors}.");
+
+		if (request.InstalledVersion is not null)
+		{
+			Console.Error.WriteLine($"  Version {request.InstalledVersion} is installed already.");
+		}
+
+		if (_policy.AssumeYes)
+		{
+			return Task.FromResult(WebInstallChoice.Install);
+		}
+
+		if (!_canAsk)
+		{
+			Console.Error.WriteLine("  Cancelling. Run again with --yes to allow it.");
+			return Task.FromResult(WebInstallChoice.Cancel);
+		}
+
+		Console.Error.Write("  Install it? [y/N] ");
+
+		// Anything unrecognised, or no input at all, cancels because that is the safe answer.
+		return Task.FromResult(Console.ReadLine()?.Trim().ToLowerInvariant() == "y" ? WebInstallChoice.Install : WebInstallChoice.Cancel);
+	}
+
+	public Task<SetupRequiredChoice> ResolveSetupRequiredAsync(SetupRequiredRequest request, CancellationToken cancellationToken)
+	{
+		Console.Error.WriteLine();
+		Console.Error.WriteLine($"{request.ModName} cannot be installed yet, because {DescribeSetupState(request.State)}");
+
+		if (_policy.AssumeYes)
+		{
+			return Task.FromResult(SetupRequiredChoice.SetUp);
+		}
+
+		if (!_canAsk)
+		{
+			Console.Error.WriteLine("  Cancelling. Run again with --yes to set the game up first, or run 'tldw game setup'.");
+			return Task.FromResult(SetupRequiredChoice.Cancel);
+		}
+
+		Console.Error.Write("  Set the game up now? [y/N] ");
+
+		// Anything unrecognised, or no input at all, cancels because that is the safe answer.
+		return Task.FromResult(Console.ReadLine()?.Trim().ToLowerInvariant() == "y" ? SetupRequiredChoice.SetUp : SetupRequiredChoice.Cancel);
+	}
+
+	private static string DescribeSetupState(SetupState state)
+	{
+		return state switch
+		{
+			SetupState.NotSetUp => "the mod loader is not installed in the game yet.",
+			SetupState.NeedsRepatch => "the game has been updated and needs patching again.",
+			SetupState.LoaderIncomplete => "some mod loader files are missing or have been changed.",
+			_ => "the game is not ready for mods.",
+		};
 	}
 
 	private static string Describe(InstallConflict conflict)

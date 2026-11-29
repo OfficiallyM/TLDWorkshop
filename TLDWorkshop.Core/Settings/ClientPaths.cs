@@ -18,6 +18,9 @@ public sealed class ClientPaths
 
 	public string SettingsFile => Path.Combine(DataFolder, "settings.json");
 
+	// Held by the process that is handling install links, so a second launch hands its link over instead of running beside it.
+	public string LinkHandlerLock => Path.Combine(DataFolder, "linkhandler.lock");
+
 	public static ClientPaths ForCurrentUser()
 	{
 		// The data lives outside the install folder because an update replaces that folder, and the state database must outlive it.

@@ -16,7 +16,7 @@ public sealed class LoaderInstaller : ILoaderInstaller
 	private readonly Dictionary<LoaderRoot, string> _folders;
 	private readonly Dictionary<LoaderRoot, ModInstaller> _installers;
 
-	public LoaderInstaller(IWorkshopApiClient api, IInstallStore store, IConflictResolver resolver, string gameFolder, string modsFolder)
+	public LoaderInstaller(IWorkshopApiClient api, IInstallStore store, IUserPrompter prompter, string gameFolder, string modsFolder)
 	{
 		_api = api;
 		_store = store;
@@ -28,7 +28,7 @@ public sealed class LoaderInstaller : ILoaderInstaller
 		};
 
 		// Each root gets its own installer because staging, conflict handling and rollback all work relative to a single folder.
-		_installers = Roots.ToDictionary(root => root, root => new ModInstaller(api, store, resolver, _folders[root]));
+		_installers = Roots.ToDictionary(root => root, root => new ModInstaller(api, store, prompter, _folders[root]));
 	}
 
 	public int StepCount => Roots.Length;

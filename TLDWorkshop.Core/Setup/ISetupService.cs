@@ -3,7 +3,7 @@ using TLDWorkshop.Core.Install;
 namespace TLDWorkshop.Core.Setup;
 
 // Owns the ordering rules, so a UI cannot get them wrong: the loader goes in before the patch, and the game is unpatched before the loader files go.
-// Every operation that edits the game's assembly asks the resolver first unless confirmGameEdit is false, which is for a user who opted in to that.
+// Every operation that edits the game's assembly asks the prompter first unless confirmGameEdit is false, which is for a user who opted in to that.
 // Operations throw SetupBlockedException before changing anything, SetupCancelledException if the user declines the game edit,
 // and SetupPartialException if a later step fails after an earlier one succeeded. Only one operation runs at a time.
 public interface ISetupService

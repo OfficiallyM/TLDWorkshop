@@ -1,6 +1,7 @@
 using TLDWorkshop.Core.Api;
 using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Install;
+using TLDWorkshop.Core.Links;
 using TLDWorkshop.Core.Setup;
 
 namespace TLDWorkshop.Core.Diagnostics;
@@ -16,6 +17,7 @@ public static class FailureClassifier
 	public const int PartialInstall = 6;
 	public const int PatchFailed = 7;
 	public const int UnsupportedBranch = 8;
+	public const int InvalidLink = 9;
 
 	// The usual code for a process stopped with Ctrl+C.
 	public const int Cancelled = 130;
@@ -28,6 +30,8 @@ public static class FailureClassifier
 			SetupPartialException or PartialInstallException => Expected(PartialInstall, exception.Message),
 			InstallCancelledException or UninstallCancelledException or SetupCancelledException => Expected(General, exception.Message),
 			ModNotFoundException or DependencyResolutionException => Expected(General, exception.Message),
+			InvalidLinkException => Expected(InvalidLink, exception.Message),
+			LinkRelayException => Expected(General, exception.Message),
 			GameBranchNotSupportedException => Expected(UnsupportedBranch, exception.Message),
 			GamePatchException patch => Expected(PatchFailed, DescribePatchFailure(patch)),
 			WorkshopApiException => Expected(ApiError, $"API error: {exception.Message}"),
