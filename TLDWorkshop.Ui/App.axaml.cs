@@ -1,6 +1,12 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Microsoft.Extensions.DependencyInjection;
+using TLDWorkshop.Core;
+using TLDWorkshop.Core.Api;
+using TLDWorkshop.Core.Install;
+using TLDWorkshop.Core.Settings;
+using TLDWorkshop.Ui.Services;
 using TLDWorkshop.Ui.ViewModels;
 using TLDWorkshop.Ui.Views;
 
@@ -8,21 +14,44 @@ namespace TLDWorkshop.Ui;
 
 public partial class App : Application
 {
-    public override void Initialize()
-    {
-        AvaloniaXamlLoader.Load(this);
-    }
+	private ServiceProvider? _services;
 
-    public override void OnFrameworkInitializationCompleted()
-    {
-        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-        {
-            desktop.MainWindow = new MainWindow
-            {
-                DataContext = new MainViewModel(),
-            };
-        }
+	public override void Initialize()
+	{
+		AvaloniaXamlLoader.Load(this);
+	}
 
-        base.OnFrameworkInitializationCompleted();
-    }
+	public override void OnFrameworkInitializationCompleted()
+	{
+		if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+		{
+			ServiceCollection services = new();
+
+			services.AddSingleton<DialogHostViewModel>();
+			services.AddSingleton<IUserPrompter, UiPrompter>();
+			services.AddSingleton<OperationRunner>();
+			services.AddSingleton<GameViewModel>();
+			services.AddSingleton<MainViewModel>();
+			services.AddWorkshopCore(ClientPaths.ForCurrentUser(), BackendDefaults.Resolve());
+
+			_services = services.BuildServiceProvider();
+
+			MainViewModel main = _services.GetRequiredService<MainViewModel>();
+
+			ThemeApplier.Apply(main.Theme);
+
+			desktop.MainWindow = new MainWindow { DataContext = main };
+			desktop.Exit += OnExit;
+
+			main.Game.RefreshCommand.Execute(null);
+		}
+
+		base.OnFrameworkInitializationCompleted();
+	}
+
+	private void OnExit(object? sender, ControlledApplicationLifetimeExitEventArgs e)
+	{
+		// Disposed asynchronously because some services only support that, and a plain Dispose would throw for them.
+		_services?.DisposeAsync().AsTask().GetAwaiter().GetResult();
+	}
 }

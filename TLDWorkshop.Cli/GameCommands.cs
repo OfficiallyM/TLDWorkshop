@@ -13,10 +13,10 @@ internal static class GameCommands
 		Command game = new("game", "Sets up, repairs and removes the mod loader in the game.");
 
 		game.Subcommands.Add(Status());
-		game.Subcommands.Add(Operation("setup", "Installs or updates the loader, then patches the game.", (setup, progress, token) => setup.SetUpAsync(true, progress, token)));
-		game.Subcommands.Add(Operation("repair", "Like setup, and also re-checks the loader files against their recorded hashes.", (setup, progress, token) => setup.RepairAsync(true, progress, token)));
+		game.Subcommands.Add(Operation("setup", "Installs or updates the loader, then patches the game.", (setup, progress, token) => setup.SetUpAsync(progress, token)));
+		game.Subcommands.Add(Operation("repair", "Like setup, and also re-checks the loader files against their recorded hashes.", (setup, progress, token) => setup.RepairAsync(progress, token)));
 		game.Subcommands.Add(Repatch());
-		game.Subcommands.Add(Operation("remove", "Unpatches the game, then removes the loader files. Installed mods are left alone.", (setup, progress, token) => setup.RemoveAsync(true, progress, token)));
+		game.Subcommands.Add(Operation("remove", "Unpatches the game, then removes the loader files. Installed mods are left alone.", (setup, progress, token) => setup.RemoveAsync(progress, token)));
 
 		return game;
 	}
@@ -85,7 +85,7 @@ internal static class GameCommands
 
 				SetupStatus status = parseResult.GetValue(auto)
 					? await setup.ApplyAutoRepatchAsync(progress, cancellationToken)
-					: await setup.RepatchAsync(true, progress, cancellationToken);
+					: await setup.RepatchAsync(progress, cancellationToken);
 
 				Print(status, verbose: false);
 				return 0;

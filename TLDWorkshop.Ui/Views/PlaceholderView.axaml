@@ -1,0 +1,11 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:TLDWorkshop.Ui.ViewModels"
+             x:Class="TLDWorkshop.Ui.Views.PlaceholderView"
+             x:DataType="vm:PlaceholderViewModel">
+
+    <StackPanel Spacing="8">
+        <TextBlock Text="{Binding Title}" FontSize="20" FontWeight="SemiBold" />
+        <TextBlock Text="{Binding Message}" Classes="subtle" TextWrapping="Wrap" />
+    </StackPanel>
+</UserControl>

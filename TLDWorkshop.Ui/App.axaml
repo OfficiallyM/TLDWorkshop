@@ -1,15 +1,91 @@
-﻿<Application xmlns="https://github.com/avaloniaui"
+<Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="TLDWorkshop.Ui.App"
              xmlns:local="using:TLDWorkshop.Ui"
              RequestedThemeVariant="Default">
-             <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
 
     <Application.DataTemplates>
         <local:ViewLocator />
     </Application.DataTemplates>
 
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="PageBackground">#F7F3F6</SolidColorBrush>
+                    <SolidColorBrush x:Key="CardBackground">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="CardBorder">#D9CFDA</SolidColorBrush>
+                    <SolidColorBrush x:Key="SidebarBackground">#ECE5EC</SolidColorBrush>
+                    <SolidColorBrush x:Key="SubtleText">#75697B</SolidColorBrush>
+                    <SolidColorBrush x:Key="OverlayBackground">#73000000</SolidColorBrush>
+                    <SolidColorBrush x:Key="GoodBackground">#DDF3E4</SolidColorBrush>
+                    <SolidColorBrush x:Key="GoodForeground">#16623A</SolidColorBrush>
+                    <SolidColorBrush x:Key="WarningBackground">#FBEBCB</SolidColorBrush>
+                    <SolidColorBrush x:Key="WarningForeground">#7A4B05</SolidColorBrush>
+                    <SolidColorBrush x:Key="BadBackground">#FADCDC</SolidColorBrush>
+                    <SolidColorBrush x:Key="BadForeground">#8E1F1F</SolidColorBrush>
+                    <SolidColorBrush x:Key="DangerForeground">#B42318</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="PageBackground">#1B1624</SolidColorBrush>
+                    <SolidColorBrush x:Key="CardBackground">#271F33</SolidColorBrush>
+                    <SolidColorBrush x:Key="CardBorder">#3E3350</SolidColorBrush>
+                    <SolidColorBrush x:Key="SidebarBackground">#130F1A</SolidColorBrush>
+                    <SolidColorBrush x:Key="SubtleText">#A99BB8</SolidColorBrush>
+                    <SolidColorBrush x:Key="OverlayBackground">#FF000000</SolidColorBrush>
+                    <SolidColorBrush x:Key="GoodBackground">#1B3A27</SolidColorBrush>
+                    <SolidColorBrush x:Key="GoodForeground">#8FDBAE</SolidColorBrush>
+                    <SolidColorBrush x:Key="WarningBackground">#40300F</SolidColorBrush>
+                    <SolidColorBrush x:Key="WarningForeground">#F2C879</SolidColorBrush>
+                    <SolidColorBrush x:Key="BadBackground">#472020</SolidColorBrush>
+                    <SolidColorBrush x:Key="BadForeground">#F5A3A3</SolidColorBrush>
+                    <SolidColorBrush x:Key="DangerForeground">#F97066</SolidColorBrush>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+
     <Application.Styles>
-        <FluentTheme />
+        <FluentTheme>
+            <FluentTheme.Palettes>
+                <ColorPaletteResources x:Key="Light"
+                                       Accent="#E08A2E"
+                                       RegionColor="#F7F3F6"
+                                       BaseHigh="#261E2B" />
+                <ColorPaletteResources x:Key="Dark"
+                                       Accent="#F0A03C"
+                                       RegionColor="#1B1624"
+                                       BaseHigh="#EFE9F5" />
+            </FluentTheme.Palettes>
+        </FluentTheme>
+
+        <Style Selector="Border.pill">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="8,2" />
+        </Style>
+        <Style Selector="Border.pill.good">
+            <Setter Property="Background" Value="{DynamicResource GoodBackground}" />
+        </Style>
+        <Style Selector="Border.pill.good > TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource GoodForeground}" />
+        </Style>
+        <Style Selector="Border.pill.warning">
+            <Setter Property="Background" Value="{DynamicResource WarningBackground}" />
+        </Style>
+        <Style Selector="Border.pill.warning > TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource WarningForeground}" />
+        </Style>
+        <Style Selector="Border.pill.bad">
+            <Setter Property="Background" Value="{DynamicResource BadBackground}" />
+        </Style>
+        <Style Selector="Border.pill.bad > TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource BadForeground}" />
+        </Style>
+        <Style Selector="Button.danger">
+            <Setter Property="Foreground" Value="{DynamicResource DangerForeground}" />
+        </Style>
+        <Style Selector="TextBlock.subtle">
+            <Setter Property="Foreground" Value="{DynamicResource SubtleText}" />
+        </Style>
     </Application.Styles>
 </Application>

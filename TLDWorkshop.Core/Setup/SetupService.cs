@@ -81,20 +81,14 @@ public sealed class SetupService : ISetupService
 		return await _loaderFactory(game.InstallDirectory).IsUpdateAvailableAsync(cancellationToken);
 	}
 
-	public Task<SetupStatus> SetUpAsync(
-		bool confirmGameEdit = true,
-		IProgress<OperationProgress>? progress = null,
-		CancellationToken cancellationToken = default)
+	public Task<SetupStatus> SetUpAsync(IProgress<OperationProgress>? progress = null, CancellationToken cancellationToken = default)
 	{
-		return RunExclusiveAsync(() => SetUpCoreAsync(repair: false, confirmGameEdit, progress, cancellationToken), cancellationToken);
+		return RunExclusiveAsync(() => SetUpCoreAsync(repair: false, progress, cancellationToken), cancellationToken);
 	}
 
-	public Task<SetupStatus> RepairAsync(
-		bool confirmGameEdit = true,
-		IProgress<OperationProgress>? progress = null,
-		CancellationToken cancellationToken = default)
+	public Task<SetupStatus> RepairAsync(IProgress<OperationProgress>? progress = null, CancellationToken cancellationToken = default)
 	{
-		return RunExclusiveAsync(() => SetUpCoreAsync(repair: true, confirmGameEdit, progress, cancellationToken), cancellationToken);
+		return RunExclusiveAsync(() => SetUpCoreAsync(repair: true, progress, cancellationToken), cancellationToken);
 	}
 
 	public async Task<SetupStatus> ApplyAutoRepatchAsync(
@@ -109,23 +103,17 @@ public sealed class SetupService : ISetupService
 			return status;
 		}
 
-		return await RepatchAsync(confirmGameEdit: false, progress, cancellationToken);
+		return await RepatchAsync(progress, cancellationToken);
 	}
 
-	public Task<SetupStatus> RepatchAsync(
-		bool confirmGameEdit = true,
-		IProgress<OperationProgress>? progress = null,
-		CancellationToken cancellationToken = default)
+	public Task<SetupStatus> RepatchAsync(IProgress<OperationProgress>? progress = null, CancellationToken cancellationToken = default)
 	{
-		return RunExclusiveAsync(() => RepatchCoreAsync(confirmGameEdit, progress, cancellationToken), cancellationToken);
+		return RunExclusiveAsync(() => RepatchCoreAsync(progress, cancellationToken), cancellationToken);
 	}
 
-	public Task<SetupStatus> RemoveAsync(
-		bool confirmGameEdit = true,
-		IProgress<OperationProgress>? progress = null,
-		CancellationToken cancellationToken = default)
+	public Task<SetupStatus> RemoveAsync(IProgress<OperationProgress>? progress = null, CancellationToken cancellationToken = default)
 	{
-		return RunExclusiveAsync(() => RemoveCoreAsync(confirmGameEdit, progress, cancellationToken), cancellationToken);
+		return RunExclusiveAsync(() => RemoveCoreAsync(progress, cancellationToken), cancellationToken);
 	}
 
 	private static SetupState DetermineState(
@@ -193,16 +181,10 @@ public sealed class SetupService : ISetupService
 		}
 	}
 
-	private async Task SetUpCoreAsync(bool repair, bool confirmGameEdit, IProgress<OperationProgress>? progress, CancellationToken cancellationToken)
+	private async Task SetUpCoreAsync(bool repair, IProgress<OperationProgress>? progress, CancellationToken cancellationToken)
 	{
 		GameInstall game = RequireGame();
 		bool needsPatch = InspectForPatching(game).State != PatchState.Patched;
-
-		// This is asked before anything is downloaded, so the user is not left waiting for a download only to be asked afterwards.
-		if (needsPatch && confirmGameEdit)
-		{
-			await ConfirmGameEditAsync(GameEditKind.Patch, game, cancellationToken);
-		}
 
 		ILoaderInstaller loader = _loaderFactory(game.InstallDirectory);
 		int stepCount = loader.StepCount + (needsPatch ? 1 : 0);
@@ -222,35 +204,23 @@ public sealed class SetupService : ISetupService
 		RecordPatch(game, applied: needsPatch);
 	}
 
-	private async Task RepatchCoreAsync(bool confirmGameEdit, IProgress<OperationProgress>? progress, CancellationToken cancellationToken)
+	private async Task RepatchCoreAsync(IProgress<OperationProgress>? progress, CancellationToken cancellationToken)
 	{
 		GameInstall game = RequireGame();
 		bool needsPatch = InspectForPatching(game).State != PatchState.Patched;
 
 		if (needsPatch)
-		{
-			if (confirmGameEdit)
-			{
-				await ConfirmGameEditAsync(GameEditKind.Patch, game, cancellationToken);
-			}
-
 			await PatchAsync(game, null, 1, 1, progress, cancellationToken);
-		}
 
 		RecordPatch(game, applied: needsPatch);
 	}
 
-	private async Task RemoveCoreAsync(bool confirmGameEdit, IProgress<OperationProgress>? progress, CancellationToken cancellationToken)
+	private async Task RemoveCoreAsync(IProgress<OperationProgress>? progress, CancellationToken cancellationToken)
 	{
 		GameInstall game = RequireGame();
 
 		// Anything that is patched can be unpatched, even on the beta branch or on a game where some other target has gone missing.
 		bool needsUnpatch = _inspector.Inspect(game).Targets.Any(target => target.IsPatched);
-
-		if (needsUnpatch && confirmGameEdit)
-		{
-			await ConfirmGameEditAsync(GameEditKind.Unpatch, game, cancellationToken);
-		}
 
 		ILoaderInstaller loader = _loaderFactory(game.InstallDirectory);
 		int stepCount = loader.StepCount + (needsUnpatch ? 1 : 0);
@@ -293,16 +263,6 @@ public sealed class SetupService : ISetupService
 		{
 			// The loader stays in place, because it is valid on its own and the game does not call it while unpatched.
 			throw new SetupPartialException(PatchingLabel, completedBefore, ReasonFor(ex), ex);
-		}
-	}
-
-	private async Task ConfirmGameEditAsync(GameEditKind kind, GameInstall game, CancellationToken cancellationToken)
-	{
-		GameEditRequest request = new() { Kind = kind, AssemblyPath = game.GameAssemblyPath };
-
-		if (await _prompter.ResolveGameEditAsync(request, cancellationToken) == GameEditChoice.Cancel)
-		{
-			throw new SetupCancelledException();
 		}
 	}
 

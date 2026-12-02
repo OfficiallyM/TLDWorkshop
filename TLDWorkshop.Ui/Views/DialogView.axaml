@@ -1,0 +1,54 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sys="using:System"
+             xmlns:vm="using:TLDWorkshop.Ui.ViewModels"
+             x:Class="TLDWorkshop.Ui.Views.DialogView"
+             x:DataType="vm:DialogViewModel">
+
+    <Border Background="{DynamicResource CardBackground}"
+            BorderBrush="{DynamicResource CardBorder}"
+            BorderThickness="1"
+            CornerRadius="12"
+            Padding="20">
+        <StackPanel Spacing="10">
+            <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />
+
+            <ItemsControl IsVisible="{Binding HasLines}" ItemsSource="{Binding Lines}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="sys:String">
+                        <TextBlock Text="{Binding}" Margin="12,0,0,0" TextWrapping="Wrap" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <TextBox IsVisible="{Binding HasDetails}"
+                     Text="{Binding Details, Mode=OneWay}"
+                     IsReadOnly="True"
+                     AcceptsReturn="True"
+                     TextWrapping="Wrap"
+                     MaxHeight="160"
+                     FontFamily="Consolas,Menlo,monospace" />
+
+            <CheckBox IsVisible="{Binding HasCheckBox}"
+                      IsChecked="{Binding IsChecked}"
+                      Content="{Binding CheckBoxText}" />
+
+            <ItemsControl HorizontalAlignment="Right" ItemsSource="{Binding Buttons}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="8" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:DialogButtonViewModel">
+                        <Button Content="{Binding Text}"
+                                Command="{Binding Command}"
+                                Classes.accent="{Binding IsPrimary}"
+                                Classes.danger="{Binding IsDanger}" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </Border>
+</UserControl>

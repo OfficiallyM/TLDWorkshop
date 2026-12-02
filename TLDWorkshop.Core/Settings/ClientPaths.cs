@@ -18,6 +18,8 @@ public sealed class ClientPaths
 
 	public string SettingsFile => Path.Combine(DataFolder, "settings.json");
 
+	public string ThumbnailFolder => Path.Combine(DataFolder, "thumbnails");
+
 	// Held by the process that is handling install links, so a second launch hands its link over instead of running beside it.
 	public string LinkHandlerLock => Path.Combine(DataFolder, "linkhandler.lock");
 

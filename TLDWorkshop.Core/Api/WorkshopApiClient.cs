@@ -9,6 +9,9 @@ public sealed class WorkshopApiClient : IWorkshopApiClient
 {
 	private const int BufferSize = 81920;
 
+	// The backend sends no size for a thumbnail, so this stops a wrong or hostile response from being buffered without limit.
+	private const long MaxThumbnailBytes = 8 * 1024 * 1024;
+
 	private readonly HttpClient _http;
 
 	// The caller owns the HttpClient and must set its BaseAddress.
@@ -110,6 +113,61 @@ public sealed class WorkshopApiClient : IWorkshopApiClient
 				throw new DownloadVerificationException($"'{file.Name}' failed hash verification (expected {file.Sha256}, got {actualHash}).");
 			}
 
+			File.Move(partialPath, fullPath, overwrite: true);
+		}
+		catch
+		{
+			TryDelete(partialPath);
+			throw;
+		}
+	}
+
+	public async Task DownloadThumbnailAsync(ThumbnailDto thumbnail, string destinationPath, CancellationToken cancellationToken = default)
+	{
+		string fullPath = Path.GetFullPath(destinationPath);
+
+		// Writing to a temporary file means a failed download never leaves a half-written image for the cache to trust.
+		string partialPath = fullPath + ".partial";
+
+		Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+
+		try
+		{
+			using HttpResponseMessage response = await _http.GetAsync(thumbnail.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+			EnsureSuccess(response);
+
+			if (response.Content.Headers.ContentLength > MaxThumbnailBytes)
+			{
+				throw new DownloadVerificationException($"The thumbnail at {thumbnail.Url} is larger than {MaxThumbnailBytes} bytes.");
+			}
+
+			using MemoryStream buffer = new();
+
+			await using (Stream source = await response.Content.ReadAsStreamAsync(cancellationToken))
+			{
+				byte[] chunk = new byte[BufferSize];
+				int read;
+
+				while ((read = await source.ReadAsync(chunk, cancellationToken)) > 0)
+				{
+					if (buffer.Length + read > MaxThumbnailBytes)
+					{
+						throw new DownloadVerificationException($"The thumbnail at {thumbnail.Url} is larger than {MaxThumbnailBytes} bytes.");
+					}
+
+					buffer.Write(chunk, 0, read);
+				}
+			}
+
+			byte[] data = buffer.ToArray();
+			string actualHash = Convert.ToHexString(SHA256.HashData(data));
+
+			if (!string.Equals(actualHash, thumbnail.Sha256, StringComparison.OrdinalIgnoreCase))
+			{
+				throw new DownloadVerificationException($"The thumbnail at {thumbnail.Url} failed hash verification (expected {thumbnail.Sha256}, got {actualHash}).");
+			}
+
+			await File.WriteAllBytesAsync(partialPath, data, cancellationToken);
 			File.Move(partialPath, fullPath, overwrite: true);
 		}
 		catch

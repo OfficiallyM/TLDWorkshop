@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using TLDWorkshop.Core.Api;
+using TLDWorkshop.Core.Catalog;
 using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Links;
@@ -16,6 +17,9 @@ public static class ServiceCollectionExtensions
 		services.AddSingleton(paths);
 		services.AddSingleton(_ => new HttpClient { BaseAddress = backendUrl });
 		services.AddSingleton<IWorkshopApiClient>(provider => new WorkshopApiClient(provider.GetRequiredService<HttpClient>()));
+
+		services.AddSingleton<IModCatalog>(provider => new ModCatalog(provider.GetRequiredService<IWorkshopApiClient>()));
+		services.AddSingleton<IThumbnailCache>(provider => new ThumbnailCache(provider.GetRequiredService<IWorkshopApiClient>(), paths));
 
 		services.AddSingleton<IInstallStore>(_ =>
 		{

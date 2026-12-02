@@ -24,6 +24,17 @@ public static class SettingDefinitions
 		LinkHandler.Cli,
 		"Which front end opens install links from the website. A change only takes effect once the link scheme is registered again."));
 
+	// Only a UI reads this, but it lives here with the rest so there is one settings file and one list.
+	public static readonly SettingDefinition<BrowseLayout> PreferredBrowseLayout = Register(new SettingDefinition<BrowseLayout>(
+		"browseLayout",
+		BrowseLayout.List,
+		"How the workshop client's browse screen lays out mods."));
+
+	public static readonly SettingDefinition<ThemeMode> PreferredTheme = Register(new SettingDefinition<ThemeMode>(
+		"theme",
+		ThemeMode.System,
+		"Whether the workshop client uses a light or dark colour scheme, or follows the system."));
+
 	public static IReadOnlyList<ISettingDefinition> All => Registered;
 
 	private static SettingDefinition<T> Register<T>(SettingDefinition<T> definition) where T : notnull

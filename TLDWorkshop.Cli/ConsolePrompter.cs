@@ -121,28 +121,6 @@ internal sealed class ConsolePrompter : IUserPrompter
 		return Task.FromResult(Console.ReadLine()?.Trim().ToLowerInvariant() == "r" ? DependentRemovalChoice.Remove : DependentRemovalChoice.Cancel);
 	}
 
-	public Task<GameEditChoice> ResolveGameEditAsync(GameEditRequest request, CancellationToken cancellationToken)
-	{
-		Console.Error.WriteLine();
-		Console.Error.WriteLine($"This will {(request.Kind == GameEditKind.Patch ? "patch" : "unpatch")} '{request.AssemblyPath}'.");
-
-		if (_policy.AssumeYes)
-		{
-			return Task.FromResult(GameEditChoice.Continue);
-		}
-
-		if (!_canAsk)
-		{
-			Console.Error.WriteLine("  Cancelling. Run again with --yes to allow it.");
-			return Task.FromResult(GameEditChoice.Cancel);
-		}
-
-		Console.Error.Write("  Continue? [y/N] ");
-
-		// Anything unrecognised, or no input at all, cancels because that is the safe answer.
-		return Task.FromResult(Console.ReadLine()?.Trim().ToLowerInvariant() == "y" ? GameEditChoice.Continue : GameEditChoice.Cancel);
-	}
-
 	public Task<WebInstallChoice> ResolveWebInstallAsync(WebInstallRequest request, CancellationToken cancellationToken)
 	{
 		string authors = request.Authors.Count > 0 ? $" by {string.Join(", ", request.Authors)}" : string.Empty;

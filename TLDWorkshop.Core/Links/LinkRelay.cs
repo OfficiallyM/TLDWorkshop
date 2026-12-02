@@ -16,6 +16,9 @@ public sealed class LinkRelay : ILinkRelay
 	private const int ClientReadTimeoutMilliseconds = 2000;
 	private const byte Ack = 1;
 
+	// A link always starts with the scheme, so this can never be mistaken for one.
+	private const string ActivateMessage = "activate";
+
 	private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(250);
 
 	private readonly ClientPaths _paths;
@@ -35,9 +38,11 @@ public sealed class LinkRelay : ILinkRelay
 		_pipeName = "tldw-links-" + hash;
 	}
 
+	public event EventHandler? ActivationRequested;
+
 	public ChannelReader<string> Incoming => _channel.Reader;
 
-	public async Task<LinkRelayRole> ClaimOrForwardAsync(string url, CancellationToken cancellationToken = default)
+	public async Task<LinkRelayRole> ClaimOrForwardAsync(string? url, CancellationToken cancellationToken = default)
 	{
 		if (_lock is not null)
 		{
@@ -148,12 +153,20 @@ public sealed class LinkRelay : ILinkRelay
 			}
 
 			// The reply is only sent once the link is in the channel, so a sender that was answered can rely on it being handled.
-			await _channel.Writer.WriteAsync(link, cancellationToken);
+			if (string.Equals(link, ActivateMessage, StringComparison.Ordinal))
+			{
+				ActivationRequested?.Invoke(this, EventArgs.Empty);
+			}
+			else
+			{
+				await _channel.Writer.WriteAsync(link, cancellationToken);
+			}
+
 			await server.WriteAsync(new[] { Ack }, clientTimeout.Token);
 			await server.FlushAsync(clientTimeout.Token);
 
 			// Waits for the sender to hang up first, because closing this end straight away could discard the reply before it is read.
-			await server.ReadAsync(new byte[1], clientTimeout.Token);
+			await server.ReadExactlyAsync(new byte[1], clientTimeout.Token);
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
@@ -165,14 +178,14 @@ public sealed class LinkRelay : ILinkRelay
 		}
 	}
 
-	private async Task<bool> TrySendAsync(string url, CancellationToken cancellationToken)
+	private async Task<bool> TrySendAsync(string? url, CancellationToken cancellationToken)
 	{
 		try
 		{
 			await using NamedPipeClientStream client = new(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
 			await client.ConnectAsync(ConnectTimeoutMilliseconds, cancellationToken);
-			await client.WriteAsync(Encoding.UTF8.GetBytes(url + "\n"), cancellationToken);
+			await client.WriteAsync(Encoding.UTF8.GetBytes((url ?? ActivateMessage) + "\n"), cancellationToken);
 			await client.FlushAsync(cancellationToken);
 
 			using CancellationTokenSource ackTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

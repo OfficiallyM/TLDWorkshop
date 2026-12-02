@@ -1,22 +1,82 @@
-﻿<Window xmlns="https://github.com/avaloniaui"
+<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:TLDWorkshop.Ui.ViewModels"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+        mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="600"
         x:Class="TLDWorkshop.Ui.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Icon="/Assets/avalonia-logo.ico"
-        Title="TLDWorkshop">
+        Title="TLDWorkshop"
+        Background="{DynamicResource PageBackground}"
+        Width="900" Height="600"
+        MinWidth="720" MinHeight="480">
 
-    <Design.DataContext>
-        <!-- This only sets the DataContext for the previewer in an IDE,
-             to set the actual DataContext for runtime, set the DataContext property in code (look at App.axaml.cs) -->
-        <vm:MainViewModel />
-    </Design.DataContext>
+    <Grid>
+        <Grid RowDefinitions="*,Auto">
+            <Grid Grid.Row="0" ColumnDefinitions="180,*">
+                <Border Grid.Column="0" Background="{DynamicResource SidebarBackground}">
+                    <DockPanel Margin="8">
+                        <ComboBox DockPanel.Dock="Bottom"
+                                  Margin="0,8,0,0"
+                                  HorizontalAlignment="Stretch"
+                                  ItemsSource="{x:Static vm:MainViewModel.ThemeModes}"
+                                  SelectedItem="{Binding Theme}" />
+                        <ListBox Background="Transparent"
+                                 ItemsSource="{Binding NavigationItems}"
+                                 SelectedItem="{Binding SelectedItem}">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:NavigationItem">
+                                    <TextBlock Text="{Binding Title}" Margin="4,6" />
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </Border>
 
-    <TextBox Text="{Binding Greeting}"
-             HorizontalAlignment="Center"
-             VerticalAlignment="Center" />
+                <ContentControl Grid.Column="1" Margin="24" Content="{Binding CurrentPage}" />
+            </Grid>
 
+            <Border Grid.Row="1"
+                    Background="{DynamicResource PageBackground}"
+                    MinHeight="36"
+                    Padding="12,6"
+                    BorderBrush="{DynamicResource CardBorder}"
+                    BorderThickness="0,1,0,0">
+                <DockPanel LastChildFill="True">
+                    <Button DockPanel.Dock="Right"
+                            Margin="12,0,0,0"
+                            Content="Cancel"
+                            Command="{Binding Operations.CancelCommand}"
+                            IsVisible="{Binding Operations.IsRunning}" />
+                    <ProgressBar DockPanel.Dock="Right"
+                                 Width="200"
+                                 VerticalAlignment="Center"
+                                 Minimum="0"
+                                 Maximum="1"
+                                 Value="{Binding Operations.Fraction, Mode=OneWay}"
+                                 IsIndeterminate="{Binding Operations.IsIndeterminate}"
+                                 IsVisible="{Binding Operations.IsRunning}" />
+                    <TextBlock DockPanel.Dock="Right"
+                               Margin="12,0"
+                               VerticalAlignment="Center"
+                               Classes="subtle"
+                               Text="{Binding Operations.StepText}"
+                               IsVisible="{Binding Operations.IsRunning}" />
+                    <TextBlock VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               Text="{Binding Operations.StatusText}" />
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <Border Background="{DynamicResource OverlayBackground}"
+                IsVisible="{Binding Dialogs.IsOpen}">
+            <ContentControl Margin="24"
+                            MaxWidth="480"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Content="{Binding Dialogs.Current}" />
+        </Border>
+    </Grid>
 </Window>

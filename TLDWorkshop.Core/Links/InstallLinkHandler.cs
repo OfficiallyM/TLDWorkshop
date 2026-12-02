@@ -137,9 +137,9 @@ public sealed class InstallLinkHandler : IInstallLinkHandler
 
 		SetupStatus after = status.State switch
 		{
-			SetupState.NeedsRepatch => await _setup.RepatchAsync(true, progress, cancellationToken),
-			SetupState.LoaderIncomplete => await _setup.RepairAsync(true, progress, cancellationToken),
-			_ => await _setup.SetUpAsync(true, progress, cancellationToken),
+			SetupState.NeedsRepatch => await _setup.RepatchAsync(progress, cancellationToken),
+			SetupState.LoaderIncomplete => await _setup.RepairAsync(progress, cancellationToken),
+			_ => await _setup.SetUpAsync(progress, cancellationToken),
 		};
 
 		if (after.State != SetupState.Ready)

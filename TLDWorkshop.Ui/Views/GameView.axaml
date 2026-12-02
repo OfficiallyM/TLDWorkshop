@@ -1,0 +1,56 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sys="using:System"
+             xmlns:vm="using:TLDWorkshop.Ui.ViewModels"
+             x:Class="TLDWorkshop.Ui.Views.GameView"
+             x:DataType="vm:GameViewModel">
+
+    <StackPanel Spacing="16">
+        <StackPanel Orientation="Horizontal" Spacing="12">
+            <TextBlock Text="The Long Drive" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <Border Classes="pill"
+                    Classes.good="{Binding IsGood}"
+                    Classes.warning="{Binding IsWarning}"
+                    Classes.bad="{Binding IsBad}"
+                    VerticalAlignment="Center">
+                <TextBlock Text="{Binding StatusLabel}" />
+            </Border>
+        </StackPanel>
+
+        <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />
+
+        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto">
+            <TextBlock Grid.Row="0" Grid.Column="0" Classes="subtle" Text="Game folder" Margin="0,3" />
+            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding GameFolder}" TextWrapping="Wrap" Margin="0,3" />
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Classes="subtle" Text="Branch" Margin="0,3" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Branch}" Margin="0,3" />
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Classes="subtle" Text="Mod loader" Margin="0,3" />
+            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding LoaderText}" Margin="0,3" />
+
+            <TextBlock Grid.Row="3" Grid.Column="0" Classes="subtle" Text="Loader updates" Margin="0,3" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding LoaderUpdateText}" Margin="0,3" />
+        </Grid>
+
+        <StackPanel Spacing="4" IsVisible="{Binding HasProblems}">
+            <TextBlock Text="Loader files with problems" FontWeight="SemiBold" />
+            <ItemsControl ItemsSource="{Binding Problems}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="sys:String">
+                        <TextBlock Text="{Binding}" Margin="12,0,0,0" TextWrapping="Wrap" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Classes="accent" Content="Install mod loader" Command="{Binding SetUpCommand}" IsVisible="{Binding CanSetUp}" />
+            <Button Classes="accent" Content="Patch the game again" Command="{Binding RepatchCommand}" IsVisible="{Binding CanRepatch}" />
+            <Button Classes="accent" Content="Update loader" Command="{Binding UpdateLoaderCommand}" IsVisible="{Binding CanUpdateLoader}" />
+            <Button Content="Repair" Command="{Binding RepairCommand}" IsVisible="{Binding CanRepair}" Classes.accent="{Binding IsRepairPrimary}" />
+            <Button Content="Check again" Command="{Binding RefreshCommand}" />
+            <Button Classes="danger" Content="Remove loader" Command="{Binding RemoveCommand}" IsVisible="{Binding CanRemove}" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

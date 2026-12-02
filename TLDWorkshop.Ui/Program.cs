@@ -1,24 +1,25 @@
-﻿using Avalonia;
-using System;
+using Avalonia;
 
 namespace TLDWorkshop.Ui;
 
-sealed class Program
+internal sealed class Program
 {
-    // Initialization code. Don't use any Avalonia, third-party APIs or any
-    // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
-    // yet and stuff might break.
-    [STAThread]
-    public static void Main(string[] args) => BuildAvaloniaApp()
-        .StartWithClassicDesktopLifetime(args);
+	// Nothing that needs Avalonia or a synchronisation context may run before the app is built, because neither exists yet.
+	[STAThread]
+	public static void Main(string[] args)
+	{
+		BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+	}
 
-    // Avalonia configuration, don't remove; also used by visual designer.
-    public static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<App>()
-            .UsePlatformDetect()
+	// The visual designer calls this too, so it has to stay.
+	public static AppBuilder BuildAvaloniaApp()
+	{
+		return AppBuilder.Configure<App>()
+			.UsePlatformDetect()
 #if DEBUG
-            .WithDeveloperTools()
+			.WithDeveloperTools()
 #endif
-            .WithInterFont()
-            .LogToTrace();
+			.WithInterFont()
+			.LogToTrace();
+	}
 }

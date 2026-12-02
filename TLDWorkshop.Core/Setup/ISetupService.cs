@@ -15,16 +15,10 @@ public interface ISetupService
 	Task<bool> IsLoaderUpdateAvailableAsync(CancellationToken cancellationToken = default);
 
 	// Installs or updates the loader (game folder, then mods folder), then patches the game.
-	Task<SetupStatus> SetUpAsync(
-		bool confirmGameEdit = true,
-		IProgress<OperationProgress>? progress = null,
-		CancellationToken cancellationToken = default);
+	Task<SetupStatus> SetUpAsync(IProgress<OperationProgress>? progress = null, CancellationToken cancellationToken = default);
 
 	// The same as SetUpAsync, except loader files are also compared with their recorded hashes.
-	Task<SetupStatus> RepairAsync(
-		bool confirmGameEdit = true,
-		IProgress<OperationProgress>? progress = null,
-		CancellationToken cancellationToken = default);
+	Task<SetupStatus> RepairAsync(IProgress<OperationProgress>? progress = null, CancellationToken cancellationToken = default);
 
 	// Repatches without asking, but only if the auto re-patch setting is on and a game update has undone the patch. Otherwise the status is returned unchanged.
 	Task<SetupStatus> ApplyAutoRepatchAsync(
@@ -32,14 +26,8 @@ public interface ISetupService
 		CancellationToken cancellationToken = default);
 
 	// Patches the game and touches nothing else, for when a game update has undone the patch.
-	Task<SetupStatus> RepatchAsync(
-		bool confirmGameEdit = true,
-		IProgress<OperationProgress>? progress = null,
-		CancellationToken cancellationToken = default);
+	Task<SetupStatus> RepatchAsync(IProgress<OperationProgress>? progress = null, CancellationToken cancellationToken = default);
 
 	// Unpatches the game, then removes the loader files. Installed mods are left alone.
-	Task<SetupStatus> RemoveAsync(
-		bool confirmGameEdit = true,
-		IProgress<OperationProgress>? progress = null,
-		CancellationToken cancellationToken = default);
+	Task<SetupStatus> RemoveAsync(IProgress<OperationProgress>? progress = null, CancellationToken cancellationToken = default);
 }
