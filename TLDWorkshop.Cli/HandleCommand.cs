@@ -59,6 +59,8 @@ internal static class HandleCommand
 			return 0;
 		}
 
+		await Inventory.LoadAsync(services, cancellationToken);
+
 		IInstallLinkHandler handler = services.GetRequiredService<IInstallLinkHandler>();
 		int exitCode = await HandleOneAsync(handler, url, cancellationToken);
 

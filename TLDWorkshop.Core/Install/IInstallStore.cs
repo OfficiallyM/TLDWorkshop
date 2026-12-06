@@ -1,3 +1,5 @@
+using TLDWorkshop.Core.Models;
+
 namespace TLDWorkshop.Core.Install;
 
 public interface IInstallStore
@@ -16,6 +18,9 @@ public interface IInstallStore
 
 	// Atomically replaces the mod's record, its whole file list and its dependency list.
 	void RecordInstall(InstalledMod mod, IReadOnlyList<InstalledFile> files, IReadOnlyList<string> dependencySlugs);
+
+	// Does nothing if the mod is not installed.
+	void SetListing(string slug, string name, ThumbnailDto? thumbnail);
 
 	void RemoveMod(string slug);
 

@@ -8,7 +8,7 @@ public sealed partial class MainViewModel : ViewModelBase
 {
 	private readonly ISettingsService _settings;
 
-	public MainViewModel(GameViewModel game, DialogHostViewModel dialogs, OperationRunner operations, ISettingsService settings)
+	public MainViewModel(GameViewModel game, InstalledViewModel installed, DialogHostViewModel dialogs, OperationRunner operations, ISettingsService settings)
 	{
 		_settings = settings;
 		Theme = settings.Get(SettingDefinitions.PreferredTheme);
@@ -19,7 +19,7 @@ public sealed partial class MainViewModel : ViewModelBase
 		NavigationItems =
 		[
 			new NavigationItem("Browse", new PlaceholderViewModel("Browse", "Browsing and searching the workshop arrives in a later stage.")),
-			new NavigationItem("Installed", new PlaceholderViewModel("Installed", "Your installed mods, with updates and uninstall, arrive in a later stage.")),
+			new NavigationItem("Installed", installed),
 			new NavigationItem("Game", game),
 			new NavigationItem("Settings", new PlaceholderViewModel("Settings", "The settings screen arrives in a later stage. Until then, use 'tldw config'.")),
 		];
@@ -52,4 +52,9 @@ public sealed partial class MainViewModel : ViewModelBase
 	[ObservableProperty]
 	[NotifyPropertyChangedFor(nameof(CurrentPage))]
 	public partial NavigationItem? SelectedItem { get; set; }
+
+	partial void OnSelectedItemChanged(NavigationItem? value)
+	{
+		value?.Page.OnShown();
+	}
 }

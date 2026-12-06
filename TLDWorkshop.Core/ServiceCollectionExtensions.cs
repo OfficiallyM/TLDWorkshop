@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using TLDWorkshop.Core.Api;
 using TLDWorkshop.Core.Catalog;
+using TLDWorkshop.Core.Discovery;
 using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Links;
@@ -32,6 +33,15 @@ public static class ServiceCollectionExtensions
 
 		services.AddSingleton<IGameLocator, SteamGameLocator>();
 		services.AddSingleton<IGamePatchInspector, GamePatchInspector>();
+		services.AddSingleton<ModsFolderLocator>();
+		services.AddSingleton<IModsFolderScanner>(provider => new ModsFolderScanner(provider.GetRequiredService<IInstallStore>()));
+
+		services.AddSingleton<IModInventory>(provider => new ModInventory(
+			provider.GetRequiredService<IInstallStore>(),
+			provider.GetRequiredService<IModsFolderScanner>(),
+			provider.GetRequiredService<ModsFolderLocator>(),
+			() => provider.GetRequiredService<IModInstaller>()));
+
 		services.AddSingleton<IGamePatcher>(provider => new GamePatcher(provider.GetRequiredService<IGamePatchInspector>(), paths.BackupFolder));
 
 		// Resolving this is what needs the game on Linux, so commands that never install anything can run without it.

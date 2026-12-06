@@ -31,6 +31,11 @@ public partial class App : Application
 			services.AddSingleton<IUserPrompter, UiPrompter>();
 			services.AddSingleton<OperationRunner>();
 			services.AddSingleton<GameViewModel>();
+
+			// The installer needs the game to be found, so it is resolved when an action needs it and not when the screen is built.
+			services.AddSingleton<Func<IModInstaller>>(provider => () => provider.GetRequiredService<IModInstaller>());
+			services.AddSingleton<ThumbnailLoader>();
+			services.AddSingleton<InstalledViewModel>();
 			services.AddSingleton<MainViewModel>();
 			services.AddWorkshopCore(ClientPaths.ForCurrentUser(), BackendDefaults.Resolve());
 
@@ -44,6 +49,9 @@ public partial class App : Application
 			desktop.Exit += OnExit;
 
 			main.Game.RefreshCommand.Execute(null);
+
+			// Loaded at startup too, so mods already in the folder are taken over before an install can run into them.
+			_services.GetRequiredService<InstalledViewModel>().OnShown();
 		}
 
 		base.OnFrameworkInitializationCompleted();

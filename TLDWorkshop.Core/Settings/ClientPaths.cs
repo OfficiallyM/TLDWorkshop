@@ -32,6 +32,12 @@ public sealed class ClientPaths
 		return new ClientPaths(Path.Combine(root, OperatingSystem.IsWindows() ? "TLDWorkshop" : "tldworkshop"));
 	}
 
+	// The mod loader writes this and lists every mod it has seen, whoever installed it.
+	public static string LoaderManifestFile(string modsFolder)
+	{
+		return Path.Combine(modsFolder, "Loader", "Manifest.json");
+	}
+
 	public void EnsureDataFolder()
 	{
 		Directory.CreateDirectory(DataFolder);

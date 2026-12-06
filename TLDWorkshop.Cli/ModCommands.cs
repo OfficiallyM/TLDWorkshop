@@ -1,6 +1,7 @@
 using System.CommandLine;
 using Microsoft.Extensions.DependencyInjection;
 using TLDWorkshop.Core.Api;
+using TLDWorkshop.Core.Discovery;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Models;
 
@@ -36,6 +37,8 @@ internal static class ModCommands
 			cancellationToken,
 			async services =>
 			{
+				await Inventory.LoadAsync(services, cancellationToken);
+
 				IModInstaller installer = services.GetRequiredService<IModInstaller>();
 				InstallResult result = await installer.InstallAsync(parseResult.GetValue(slug)!, parseResult.GetValue(version), new ConsoleProgress(), cancellationToken);
 
@@ -65,6 +68,8 @@ internal static class ModCommands
 			cancellationToken,
 			async services =>
 			{
+				await Inventory.LoadAsync(services, cancellationToken);
+
 				string target = parseResult.GetValue(slug)!;
 				bool removed = await services.GetRequiredService<IModInstaller>().UninstallAsync(target, cancellationToken);
 
@@ -95,10 +100,9 @@ internal static class ModCommands
 					return 0;
 				}
 
-				foreach (ManifestModDto mod in manifest.Mods)
-				{
-					Console.WriteLine($"{mod.Slug,-30} {mod.Name,-35} {mod.Version.Version} ({mod.Version.Type})");
-				}
+				ConsoleTable.Write(manifest.Mods
+					.Select(mod => new[] { mod.Slug, mod.Name, $"{mod.Version.Version} ({mod.Version.Type})" })
+					.ToList());
 
 				Console.WriteLine($"{manifest.Mods.Count} mods.");
 				return 0;
@@ -111,38 +115,91 @@ internal static class ModCommands
 	{
 		Option<bool> json = CliOptions.Json();
 
-		Command command = new("installed", "Lists the mods installed by this client.");
+		Command command = new("installed", "Lists the mods installed, including any in the Mods folder that this client did not install.");
 		command.Options.Add(json);
 
 		command.SetAction((parseResult, cancellationToken) => CliRunner.RunAsync(
 			new PromptPolicy(),
 			cancellationToken,
-			services =>
+			async services =>
 			{
-				// Read from the store directly, because listing what is installed should not need the game to be found.
-				// Loader packages are tracked like mods, but the user did not install them as mods.
-				List<InstalledMod> mods = services.GetRequiredService<IInstallStore>().GetInstalledMods()
-					.Where(mod => !LoaderSlugs.IsLoader(mod.Slug))
-					.ToList();
+				(ModInventoryResult inventory, bool workshopReached) = await Inventory.LoadAsync(services, cancellationToken);
+
+				// Warnings go to the error stream, so they never end up inside the JSON.
+				if (!workshopReached)
+				{
+					Console.Error.WriteLine("Could not reach the workshop, so mods in the folder have not been matched.");
+				}
+
+				if (inventory.FolderUnreadable)
+				{
+					Console.Error.WriteLine("Could not read the Mods folder, so mods installed some other way are not shown.");
+				}
 
 				if (parseResult.GetValue(json))
 				{
-					JsonOutput.Write(mods);
-					return Task.FromResult(0);
+					JsonOutput.Write(new
+					{
+						inventory.Installed,
+						Found = inventory.Found.Select(mod => new
+						{
+							mod.FileName,
+							mod.Name,
+							mod.Author,
+							mod.Version,
+							Match = workshopReached ? mod.Match : (DetectedModMatch?)null,
+							mod.Listing?.Slug,
+							WorkshopVersion = mod.Listing?.Version.Version,
+						}),
+					});
+					return 0;
 				}
 
-				foreach (InstalledMod mod in mods)
+				ConsoleTable.Write(inventory.Installed
+					.Select(mod => new[]
+					{
+						mod.Slug,
+						mod.Version,
+						mod.PackageType.ToString(),
+						mod.InstalledAt.LocalDateTime.ToString(),
+						(mod.Name ?? string.Empty) + (mod.IsDependency ? "  (dependency)" : string.Empty),
+					})
+					.ToList());
+
+				Console.WriteLine($"{inventory.Installed.Count} installed.");
+
+				if (inventory.Found.Count == 0)
 				{
-					string marker = mod.IsDependency ? "  (dependency)" : string.Empty;
-
-					Console.WriteLine($"{mod.Slug,-30} {mod.Version,-12} {mod.PackageType,-4} {mod.InstalledAt.LocalDateTime}{marker}");
+					return 0;
 				}
 
-				Console.WriteLine($"{mods.Count} installed.");
-				return Task.FromResult(0);
+				Console.WriteLine();
+				Console.WriteLine("Found in your Mods folder, installed some other way:");
+
+				ConsoleTable.Write(inventory.Found
+					.Select(mod => new[] { mod.FileName, mod.Version ?? "?", workshopReached ? Describe(mod) : string.Empty })
+					.ToList());
+
+				Console.WriteLine($"{inventory.Found.Count} found.");
+				return 0;
 			}));
 
 		return command;
+	}
+
+	// The slug is given where there is one, because it is what 'install' takes to replace the file with the workshop's.
+	private static string Describe(DetectedMod mod)
+	{
+		if (mod.Listing is null)
+		{
+			return "not in the workshop";
+		}
+
+		string comparison = mod.Match == DetectedModMatch.Identical
+			? "matches the workshop"
+			: $"differs from workshop version {mod.Listing.Version.Version}";
+
+		return $"{comparison} ({mod.Listing.Slug})";
 	}
 
 	private static Command Info()

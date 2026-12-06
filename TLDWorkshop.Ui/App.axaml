@@ -69,6 +69,12 @@
         <Style Selector="Border.pill.good > TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource GoodForeground}" />
         </Style>
+        <Style Selector="Border.pill.neutral">
+            <Setter Property="Background" Value="{DynamicResource SidebarBackground}" />
+        </Style>
+        <Style Selector="Border.pill.neutral > TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource SubtleText}" />
+        </Style>
         <Style Selector="Border.pill.warning">
             <Setter Property="Background" Value="{DynamicResource WarningBackground}" />
         </Style>

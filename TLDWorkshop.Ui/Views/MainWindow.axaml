@@ -34,7 +34,7 @@
                     </DockPanel>
                 </Border>
 
-                <ContentControl Grid.Column="1" Margin="24" Content="{Binding CurrentPage}" />
+                <ContentControl Grid.Column="1" Margin="24" VerticalContentAlignment="Stretch" Content="{Binding CurrentPage}" />
             </Grid>
 
             <Border Grid.Row="1"

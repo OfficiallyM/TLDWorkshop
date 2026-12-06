@@ -6,6 +6,13 @@ public sealed record InstalledMod
 {
 	public required string Slug { get; init; }
 
+	// The name the workshop listed it under, kept so it can be shown offline or after the mod has been removed from the workshop.
+	// Null for the loader, and for a mod installed before names were saved until a name has been filled in.
+	public string? Name { get; init; }
+
+	// Saved for the same reason, so a picture already downloaded can still be found in the cache.
+	public ThumbnailDto? Thumbnail { get; init; }
+
 	public required string Version { get; init; }
 
 	public required PackageType PackageType { get; init; }

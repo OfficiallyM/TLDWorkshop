@@ -25,11 +25,86 @@ public sealed class ModInstaller : IModInstaller
 		return _store.GetInstalledMods().Where(mod => !LoaderSlugs.IsLoader(mod.Slug)).ToList();
 	}
 
-	public async Task<InstallResult> InstallAsync(
+	public Task<InstallResult> InstallAsync(
 		string slug,
 		string? version = null,
 		IProgress<OperationProgress>? progress = null,
 		CancellationToken cancellationToken = default)
+	{
+		return InstallCoreAsync(slug, version, keepDependencyFlag: false, progress, cancellationToken);
+	}
+
+	public Task<InstallResult> UpdateAsync(
+		string slug,
+		IProgress<OperationProgress>? progress = null,
+		CancellationToken cancellationToken = default)
+	{
+		return InstallCoreAsync(slug, null, keepDependencyFlag: true, progress, cancellationToken);
+	}
+
+	public async Task<bool> AdoptAsync(ManifestModDto listing, string fileName, CancellationToken cancellationToken = default)
+	{
+		// The name becomes a path inside the Mods folder, so it must be a plain file name.
+		if (fileName != Path.GetFileName(fileName) || _store.GetInstalledMod(listing.Slug) is not null)
+		{
+			return false;
+		}
+
+		FileDto workshopFile = listing.Version.File;
+		IReadOnlyList<PackageFileDto> expected = workshopFile.InstalledFiles(fileName);
+
+		if (!expected.Any(file => string.Equals(file.Path, fileName, StringComparison.OrdinalIgnoreCase)))
+		{
+			return false;
+		}
+
+		List<InstalledFile> files = new();
+		string root = Path.GetFullPath(_modsFolder) + Path.DirectorySeparatorChar;
+
+		foreach (PackageFileDto file in expected)
+		{
+			string target = Path.GetFullPath(TargetPath(file.Path));
+
+			// Uninstalling deletes what is recorded here, so a path leading outside the Mods folder is never recorded.
+			if (!target.StartsWith(root, StringComparison.Ordinal) || !File.Exists(target))
+			{
+				return false;
+			}
+
+			// Checked again here and not trusted from the scan, because the file may have been changed since.
+			string hash = await FileHasher.Sha256Async(target, cancellationToken);
+
+			if (!string.Equals(hash, file.Sha256, StringComparison.OrdinalIgnoreCase))
+			{
+				return false;
+			}
+
+			files.Add(new InstalledFile { Path = file.Path, ModSlug = listing.Slug, Sha256 = hash });
+		}
+
+		InstalledMod record = new()
+		{
+			Slug = listing.Slug,
+			Name = listing.Name,
+			Thumbnail = listing.Thumbnail,
+			Version = listing.Version.Version,
+			PackageType = workshopFile.PackageType,
+
+			// When the dll was written is the closest thing to when the user installed it.
+			InstalledAt = new DateTimeOffset(File.GetLastWriteTimeUtc(TargetPath(fileName)), TimeSpan.Zero),
+		};
+
+		_store.RecordInstall(record, files, listing.Dependencies);
+
+		return true;
+	}
+
+	private async Task<InstallResult> InstallCoreAsync(
+		string slug,
+		string? version,
+		bool keepDependencyFlag,
+		IProgress<OperationProgress>? progress,
+		CancellationToken cancellationToken)
 	{
 		ModDetailsDto details = await _api.GetModAsync(slug, cancellationToken) ?? throw new ModNotFoundException(slug, null);
 		VersionDto versionInfo = await ResolveVersionAsync(details, version, cancellationToken);
@@ -71,7 +146,11 @@ public sealed class ModInstaller : IModInstaller
 			current = details.Slug;
 
 			StepProgress? modStep = StepProgress.Start(progress, "Installing " + details.Name, stepCount, stepCount);
-			InstalledMod mod = await InstallVersionAsync(details, versionInfo, isDependency: false, modStep, cancellationToken);
+
+			// An update is not the user asking for the mod, so a mod that was only ever installed as a dependency stays one.
+			bool isDependency = keepDependencyFlag && _store.GetInstalledMod(details.Slug)?.IsDependency == true;
+
+			InstalledMod mod = await InstallVersionAsync(details, versionInfo, isDependency, modStep, cancellationToken);
 
 			return new InstallResult { Mod = mod, Dependencies = installedDependencies };
 		}
@@ -128,6 +207,8 @@ public sealed class ModInstaller : IModInstaller
 
 	public async Task<InstalledMod> InstallPackageAsync(
 		string slug,
+		string? name,
+		ThumbnailDto? thumbnail,
 		string version,
 		FileDto file,
 		IReadOnlyList<string> dependencySlugs,
@@ -159,6 +240,8 @@ public sealed class ModInstaller : IModInstaller
 			InstalledMod record = new()
 			{
 				Slug = slug,
+				Name = name,
+				Thumbnail = thumbnail,
 				Version = version,
 				PackageType = file.PackageType,
 				InstalledAt = DateTimeOffset.UtcNow,
@@ -252,6 +335,8 @@ public sealed class ModInstaller : IModInstaller
 	{
 		return InstallPackageAsync(
 			details.Slug,
+			details.Name,
+			details.Thumbnail,
 			versionInfo.Version,
 			versionInfo.File,
 			details.Dependencies.Select(d => d.Slug).ToList(),

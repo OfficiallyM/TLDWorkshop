@@ -176,7 +176,7 @@ public sealed class LoaderInstaller : ILoaderInstaller
 			Sha256 = info.Hash,
 		};
 
-		await _installers[root].InstallPackageAsync(slug, info.Hash, file, Array.Empty<string>(), isDependency: false, progress, cancellationToken);
+		await _installers[root].InstallPackageAsync(slug, name: null, thumbnail: null, info.Hash, file, Array.Empty<string>(), isDependency: false, progress, cancellationToken);
 
 		return new LoaderRootResult
 		{
