@@ -53,6 +53,8 @@ public sealed partial class DetectedModViewModel : ObservableObject
 		parts.Add(mod.FileName);
 
 		Details = string.Join(" · ", parts);
+		SearchableText = string.Join('\n', Name, authors, mod.FileName);
+		NotInWorkshop = workshopKnown && mod.Match == DetectedModMatch.NotInWorkshop;
 
 		if (listing?.Thumbnail is ThumbnailDto thumbnail)
 		{
@@ -67,6 +69,11 @@ public sealed partial class DetectedModViewModel : ObservableObject
 	public string Name { get; }
 
 	public string Details { get; }
+
+	// What the search box looks through.
+	public string SearchableText { get; }
+
+	public bool NotInWorkshop { get; }
 
 	public string StatusText { get; }
 

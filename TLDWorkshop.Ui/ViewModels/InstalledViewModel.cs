@@ -23,6 +23,10 @@ public sealed partial class InstalledViewModel : ViewModelBase
 	private readonly IModInventory _inventory;
 	private readonly ThumbnailLoader _thumbnails;
 
+	// Everything that was loaded. Mods and Detected are the part of these that passes the filter.
+	private IReadOnlyList<InstalledModViewModel> _allMods = Array.Empty<InstalledModViewModel>();
+	private IReadOnlyList<DetectedModViewModel> _allDetected = Array.Empty<DetectedModViewModel>();
+
 	// The installer needs the game to be found, so it is only asked for when an action needs it, and the list itself never does.
 	public InstalledViewModel(IModCatalog catalog, Func<IModInstaller> installer, OperationRunner operations, DialogHostViewModel dialogs, ModsFolderLocator modsFolder, IModInventory inventory, ThumbnailLoader thumbnails)
 	{
@@ -33,6 +37,7 @@ public sealed partial class InstalledViewModel : ViewModelBase
 		_modsFolder = modsFolder;
 		_inventory = inventory;
 		_thumbnails = thumbnails;
+		SelectedFilter = Filters[0];
 
 		// The buttons are disabled while an operation runs, and every command has to be told when that changes.
 		_operations.PropertyChanged += (_, e) =>
@@ -45,12 +50,12 @@ public sealed partial class InstalledViewModel : ViewModelBase
 			RefreshCommand.NotifyCanExecuteChanged();
 			UpdateAllCommand.NotifyCanExecuteChanged();
 
-			foreach (InstalledModViewModel mod in Mods)
+			foreach (InstalledModViewModel mod in _allMods)
 			{
 				mod.NotifyCanExecuteChanged();
 			}
 
-			foreach (DetectedModViewModel mod in Detected)
+			foreach (DetectedModViewModel mod in _allDetected)
 			{
 				mod.NotifyCanExecuteChanged();
 			}
@@ -70,6 +75,29 @@ public sealed partial class InstalledViewModel : ViewModelBase
 	// The two lists only need telling apart when both are showing.
 	[ObservableProperty]
 	public partial bool ShowHeadings { get; set; }
+
+	public IReadOnlyList<InstalledFilter> Filters { get; } =
+	[
+		new("All mods", InstalledFilterKind.All),
+		new("Updates available", InstalledFilterKind.Updates),
+		new("Dependencies", InstalledFilterKind.Dependencies),
+		new("Not in the workshop", InstalledFilterKind.NotInWorkshop),
+		new("Found in your Mods folder", InstalledFilterKind.Found),
+	];
+
+	// Both are kept while the list reloads and while other screens are showing.
+	[ObservableProperty]
+	public partial string SearchText { get; set; } = string.Empty;
+
+	[ObservableProperty]
+	public partial InstalledFilter? SelectedFilter { get; set; }
+
+	// There is nothing to filter until something has loaded.
+	[ObservableProperty]
+	public partial bool CanFilter { get; set; }
+
+	[ObservableProperty]
+	public partial bool HasNoMatches { get; set; }
 
 	[ObservableProperty]
 	public partial string Summary { get; set; } = "Loading";
@@ -93,6 +121,44 @@ public sealed partial class InstalledViewModel : ViewModelBase
 	public string UpdateAllText => $"Update all ({UpdateCount})";
 
 	private bool CanStart => !_operations.IsRunning;
+
+	partial void OnSearchTextChanged(string value) => ApplyFilter();
+
+	partial void OnSelectedFilterChanged(InstalledFilter? value) => ApplyFilter();
+
+	private void ApplyFilter()
+	{
+		InstalledFilterKind kind = SelectedFilter?.Kind ?? InstalledFilterKind.All;
+		string[] terms = (SearchText ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+		// Every word has to match something, as in the workshop search.
+		bool Matches(string text) => terms.All(term => text.Contains(term, StringComparison.CurrentCultureIgnoreCase));
+
+		Mods = _allMods
+			.Where(mod => kind switch
+			{
+				InstalledFilterKind.Updates => mod.UpdateAvailable,
+				InstalledFilterKind.Dependencies => mod.IsDependency,
+				InstalledFilterKind.NotInWorkshop => mod.NotInWorkshop,
+				InstalledFilterKind.Found => false,
+				_ => true,
+			} && Matches(mod.SearchableText))
+			.ToList();
+
+		Detected = _allDetected
+			.Where(mod => kind switch
+			{
+				InstalledFilterKind.All or InstalledFilterKind.Found => true,
+				InstalledFilterKind.NotInWorkshop => mod.NotInWorkshop,
+				_ => false,
+			} && Matches(mod.SearchableText))
+			.ToList();
+
+		HasDetected = Detected.Count > 0;
+		ShowHeadings = Mods.Count > 0 && Detected.Count > 0;
+		CanFilter = _allMods.Count > 0 || _allDetected.Count > 0;
+		HasNoMatches = CanFilter && Mods.Count == 0 && Detected.Count == 0;
+	}
 
 	public override void OnShown()
 	{
@@ -168,7 +234,7 @@ public sealed partial class InstalledViewModel : ViewModelBase
 	[RelayCommand(CanExecute = nameof(CanStart))]
 	private async Task UpdateAllAsync()
 	{
-		List<InstalledModViewModel> targets = Mods.Where(mod => mod.UpdateAvailable).ToList();
+		List<InstalledModViewModel> targets = _allMods.Where(mod => mod.UpdateAvailable).ToList();
 
 		if (targets.Count == 0)
 		{
@@ -271,11 +337,10 @@ public sealed partial class InstalledViewModel : ViewModelBase
 		}
 		catch (Exception ex)
 		{
-			Mods = Array.Empty<InstalledModViewModel>();
-			Detected = Array.Empty<DetectedModViewModel>();
+			_allMods = Array.Empty<InstalledModViewModel>();
+			_allDetected = Array.Empty<DetectedModViewModel>();
+			ApplyFilter();
 			UpdateCount = 0;
-			HasDetected = false;
-			ShowHeadings = false;
 			IsEmpty = false;
 			Summary = "Could not read the installed mods";
 			Notice = FailureClassifier.Classify(ex).Message;
@@ -308,11 +373,10 @@ public sealed partial class InstalledViewModel : ViewModelBase
 			.OrderBy(row => row.Name, StringComparer.CurrentCultureIgnoreCase)
 			.ToList();
 
-		Mods = rows;
+		_allMods = rows;
+		_allDetected = found;
+		ApplyFilter();
 		UpdateCount = rows.Count(row => row.UpdateAvailable);
-		Detected = found;
-		HasDetected = found.Count > 0;
-		ShowHeadings = rows.Count > 0 && found.Count > 0;
 		IsEmpty = rows.Count == 0 && found.Count == 0;
 		Notice = string.Join(" ", notices);
 		HasNotice = notices.Count > 0;

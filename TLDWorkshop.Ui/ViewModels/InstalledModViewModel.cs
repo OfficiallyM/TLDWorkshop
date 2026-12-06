@@ -42,6 +42,7 @@ public sealed partial class InstalledModViewModel : ObservableObject
 		parts.Add("Installed " + mod.InstalledAt.LocalDateTime.ToString("d"));
 
 		Details = string.Join(" · ", parts);
+		SearchableText = string.Join('\n', [Name, .. listing?.Authors ?? []]);
 
 		// The saved reference only stands in when there is no listing, because a listing without a picture means the mod no longer has one.
 		if ((listing is null ? mod.Thumbnail : listing.Thumbnail) is ThumbnailDto thumbnail)
@@ -64,6 +65,9 @@ public sealed partial class InstalledModViewModel : ObservableObject
 	public string Version { get; }
 
 	public string Details { get; }
+
+	// What the search box looks through.
+	public string SearchableText { get; }
 
 	public bool IsDependency { get; }
 

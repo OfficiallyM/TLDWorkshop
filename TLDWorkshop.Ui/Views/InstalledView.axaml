@@ -4,7 +4,7 @@
              x:Class="TLDWorkshop.Ui.Views.InstalledView"
              x:DataType="vm:InstalledViewModel">
 
-    <Grid RowDefinitions="Auto,Auto,*">
+    <Grid RowDefinitions="Auto,Auto,Auto,*">
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,16">
             <StackPanel Grid.Column="0" Spacing="2">
                 <TextBlock Text="Installed" FontSize="20" FontWeight="SemiBold" />
@@ -28,12 +28,29 @@
             <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" />
         </Border>
 
-        <TextBlock Grid.Row="2"
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,0,12,12" IsVisible="{Binding CanFilter}">
+            <TextBox Grid.Column="0"
+                     PlaceholderText="Search by name, author or file"
+                     Text="{Binding SearchText}" />
+            <ComboBox Grid.Column="1"
+                      MinWidth="220"
+                      Margin="8,0,0,0"
+                      VerticalAlignment="Stretch"
+                      ItemsSource="{Binding Filters}"
+                      SelectedItem="{Binding SelectedFilter}" />
+        </Grid>
+
+        <TextBlock Grid.Row="3"
+                   Classes="subtle"
+                   Text="No mods match."
+                   IsVisible="{Binding HasNoMatches}" />
+
+        <TextBlock Grid.Row="3"
                    Classes="subtle"
                    Text="Nothing is installed yet. Mods you install will show up here."
                    IsVisible="{Binding IsEmpty}" />
 
-        <ScrollViewer Grid.Row="2">
+        <ScrollViewer Grid.Row="3">
             <StackPanel>
                 <TextBlock Text="Managed by TLDWorkshop"
                            FontWeight="SemiBold"
