@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TLDWorkshop.Core.Diagnostics;
+using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Setup;
 using TLDWorkshop.Ui.Dialogs;
@@ -114,7 +115,7 @@ public sealed partial class OperationRunner : ObservableObject
 
 		DialogRequest request = new()
 		{
-			Title = "Something went wrong",
+			Title = exception is GameRunningException ? "Close the game first" : "Something went wrong",
 			Message = failure.Message,
 
 			// Anything the client did not anticipate gets its full detail, because a bare message would make a bug impossible to report.

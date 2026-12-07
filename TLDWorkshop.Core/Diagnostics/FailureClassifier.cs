@@ -32,6 +32,7 @@ public static class FailureClassifier
 			ModNotFoundException or DependencyResolutionException => Expected(General, exception.Message),
 			InvalidLinkException => Expected(InvalidLink, exception.Message),
 			LinkRelayException => Expected(General, exception.Message),
+			GameRunningException => Expected(General, exception.Message),
 			GameBranchNotSupportedException => Expected(UnsupportedBranch, exception.Message),
 			GamePatchException patch => Expected(PatchFailed, DescribePatchFailure(patch)),
 			WorkshopApiException => Expected(ApiError, $"API error: {exception.Message}"),

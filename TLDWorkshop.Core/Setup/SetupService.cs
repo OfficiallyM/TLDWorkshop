@@ -17,6 +17,7 @@ public sealed class SetupService : ISetupService
 	private readonly IGamePatcher _patcher;
 	private readonly ISettingsService _settings;
 	private readonly Func<string, ILoaderInstaller> _loaderFactory;
+	private readonly IGameProcess _gameProcess;
 
 	// Two operations editing the same game at once could leave it half changed, so a second caller is turned away instead of queued.
 	private readonly SemaphoreSlim _gate = new(1, 1);
@@ -29,8 +30,10 @@ public sealed class SetupService : ISetupService
 		IGamePatchInspector inspector,
 		IGamePatcher patcher,
 		ISettingsService settings,
-		Func<string, ILoaderInstaller> loaderFactory)
+		Func<string, ILoaderInstaller> loaderFactory,
+		IGameProcess gameProcess)
 	{
+		_gameProcess = gameProcess;
 		_store = store;
 		_prompter = prompter;
 		_locator = locator;
@@ -171,6 +174,8 @@ public sealed class SetupService : ISetupService
 
 		try
 		{
+			_gameProcess.ThrowIfRunning();
+
 			await operation();
 
 			return await GetStatusAsync(cancellationToken);

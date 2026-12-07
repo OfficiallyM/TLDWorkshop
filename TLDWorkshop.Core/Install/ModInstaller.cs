@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using TLDWorkshop.Core.Api;
 using TLDWorkshop.Core.Discovery;
+using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Models;
 
 namespace TLDWorkshop.Core.Install;
@@ -11,9 +12,12 @@ public sealed class ModInstaller : IModInstaller
 	private readonly IInstallStore _store;
 	private readonly IUserPrompter _prompter;
 	private readonly string _modsFolder;
+	private readonly IGameProcess? _game;
 
-	public ModInstaller(IWorkshopApiClient api, IInstallStore store, IUserPrompter prompter, string modsFolder)
+	public ModInstaller(IWorkshopApiClient api, IInstallStore store, IUserPrompter prompter, string modsFolder, IGameProcess? game = null)
 	{
+		// Left out by the loader installer, because setup has already checked by the time it gets there.
+		_game = game;
 		_api = api;
 		_store = store;
 		_prompter = prompter;
@@ -138,6 +142,8 @@ public sealed class ModInstaller : IModInstaller
 
 	public async Task<InstalledMod> InstallLocalAsync(LocalPackage package, CancellationToken cancellationToken = default)
 	{
+		_game?.ThrowIfRunning();
+
 		string fileName = Path.GetFileName(package.Path);
 		string workFolder = Path.Combine(Path.GetTempPath(), "tldw-" + Guid.NewGuid().ToString("N"));
 		Directory.CreateDirectory(workFolder);
@@ -193,6 +199,8 @@ public sealed class ModInstaller : IModInstaller
 		IProgress<OperationProgress>? progress,
 		CancellationToken cancellationToken)
 	{
+		_game?.ThrowIfRunning();
+
 		ModDetailsDto details = await _api.GetModAsync(slug, cancellationToken) ?? throw new ModNotFoundException(slug, null);
 		VersionDto versionInfo = await ResolveVersionAsync(details, version, cancellationToken);
 
@@ -254,6 +262,8 @@ public sealed class ModInstaller : IModInstaller
 		{
 			return false;
 		}
+
+		_game?.ThrowIfRunning();
 
 		// Removing it is allowed, because the user may be about to remove the dependents too, but they should know first.
 		IReadOnlyList<string> dependents = await FindDependentsAsync(slug, cancellationToken);

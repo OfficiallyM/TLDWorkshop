@@ -32,6 +32,7 @@ public static class ServiceCollectionExtensions
 		services.AddSingleton<ISettingsService>(_ => new SettingsService(new JsonSettingsStore(paths.SettingsFile)));
 
 		services.AddSingleton<IGameLocator, SteamGameLocator>();
+		services.AddSingleton<IGameProcess, GameProcess>();
 		services.AddSingleton<IGamePatchInspector, GamePatchInspector>();
 		services.AddSingleton<ModsFolderLocator>();
 		services.AddSingleton<IModsFolderScanner>(provider => new ModsFolderScanner(provider.GetRequiredService<IInstallStore>()));
@@ -49,7 +50,8 @@ public static class ServiceCollectionExtensions
 			provider.GetRequiredService<IWorkshopApiClient>(),
 			provider.GetRequiredService<IInstallStore>(),
 			provider.GetRequiredService<IUserPrompter>(),
-			RequireModsFolder(paths, provider.GetRequiredService<IGameLocator>().Locate()?.InstallDirectory)));
+			RequireModsFolder(paths, provider.GetRequiredService<IGameLocator>().Locate()?.InstallDirectory),
+			provider.GetRequiredService<IGameProcess>()));
 
 		services.AddSingleton<ISetupService>(provider =>
 		{
@@ -64,7 +66,8 @@ public static class ServiceCollectionExtensions
 				provider.GetRequiredService<IGamePatchInspector>(),
 				provider.GetRequiredService<IGamePatcher>(),
 				provider.GetRequiredService<ISettingsService>(),
-				gameFolder => new LoaderInstaller(api, store, prompter, gameFolder, RequireModsFolder(paths, gameFolder)));
+				gameFolder => new LoaderInstaller(api, store, prompter, gameFolder, RequireModsFolder(paths, gameFolder)),
+				provider.GetRequiredService<IGameProcess>());
 		});
 
 		services.AddSingleton<ILinkRelay>(_ => new LinkRelay(paths));
@@ -76,7 +79,8 @@ public static class ServiceCollectionExtensions
 			provider.GetRequiredService<ISettingsService>(),
 			provider.GetRequiredService<ISetupService>(),
 			provider.GetRequiredService<IUserPrompter>(),
-			() => provider.GetRequiredService<IModInstaller>()));
+			() => provider.GetRequiredService<IModInstaller>(),
+			provider.GetRequiredService<IGameProcess>()));
 
 		return services;
 	}

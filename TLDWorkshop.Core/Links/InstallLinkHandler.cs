@@ -1,4 +1,5 @@
 using TLDWorkshop.Core.Api;
+using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Models;
 using TLDWorkshop.Core.Settings;
@@ -14,6 +15,7 @@ public sealed class InstallLinkHandler : IInstallLinkHandler
 	private readonly ISetupService _setup;
 	private readonly IUserPrompter _prompter;
 	private readonly Func<IModInstaller> _installerFactory;
+	private readonly IGameProcess _game;
 
 	// The installer comes from a factory because creating one needs the game's folder on Linux, and a game that cannot be found should be reported by the status check first.
 	public InstallLinkHandler(
@@ -22,8 +24,10 @@ public sealed class InstallLinkHandler : IInstallLinkHandler
 		ISettingsService settings,
 		ISetupService setup,
 		IUserPrompter prompter,
-		Func<IModInstaller> installerFactory)
+		Func<IModInstaller> installerFactory,
+		IGameProcess game)
 	{
+		_game = game;
 		_api = api;
 		_store = store;
 		_settings = settings;
@@ -41,6 +45,9 @@ public sealed class InstallLinkHandler : IInstallLinkHandler
 		{
 			throw new InvalidLinkException(error);
 		}
+
+		// Checked before the user is asked anything, so they are not asked to confirm an install that cannot happen.
+		_game.ThrowIfRunning();
 
 		// Another process, such as the command line, may have changed the settings since this one last read them.
 		_settings.Reload();
