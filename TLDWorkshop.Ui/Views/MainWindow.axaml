@@ -37,6 +37,16 @@
                 <ContentControl Grid.Column="1" Margin="24" VerticalContentAlignment="Stretch" Content="{Binding CurrentPage}" />
             </Grid>
 
+            <!-- Covers the screen but not the status bar, so progress and Cancel can be reached. It sits below the dialogs, because installing from here can ask a question. -->
+            <Border Grid.Row="0"
+                    Background="{DynamicResource OverlayBackground}"
+                    IsVisible="{Binding Browse.IsDetailsOpen}">
+                <ContentControl Margin="24"
+                                MaxWidth="720"
+                                VerticalContentAlignment="Stretch"
+                                Content="{Binding Browse.Details}" />
+            </Border>
+
             <Border Grid.Row="1"
                     Background="{DynamicResource PageBackground}"
                     MinHeight="36"

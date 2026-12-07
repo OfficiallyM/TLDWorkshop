@@ -8,17 +8,18 @@ public sealed partial class MainViewModel : ViewModelBase
 {
 	private readonly ISettingsService _settings;
 
-	public MainViewModel(GameViewModel game, InstalledViewModel installed, DialogHostViewModel dialogs, OperationRunner operations, ISettingsService settings)
+	public MainViewModel(GameViewModel game, BrowseViewModel browse, InstalledViewModel installed, DialogHostViewModel dialogs, OperationRunner operations, ISettingsService settings)
 	{
 		_settings = settings;
 		Theme = settings.Get(SettingDefinitions.PreferredTheme);
 		Game = game;
+		Browse = browse;
 		Dialogs = dialogs;
 		Operations = operations;
 
 		NavigationItems =
 		[
-			new NavigationItem("Browse", new PlaceholderViewModel("Browse", "Browsing and searching the workshop arrives in a later stage.")),
+			new NavigationItem("Browse", browse),
 			new NavigationItem("Installed", installed),
 			new NavigationItem("Game", game),
 			new NavigationItem("Settings", new PlaceholderViewModel("Settings", "The settings screen arrives in a later stage. Until then, use 'tldw config'.")),
@@ -41,6 +42,8 @@ public sealed partial class MainViewModel : ViewModelBase
 
 	public GameViewModel Game { get; }
 
+	public BrowseViewModel Browse { get; }
+
 	public DialogHostViewModel Dialogs { get; }
 
 	public OperationRunner Operations { get; }
@@ -55,6 +58,7 @@ public sealed partial class MainViewModel : ViewModelBase
 
 	partial void OnSelectedItemChanged(NavigationItem? value)
 	{
+		Browse.CloseDetails();
 		value?.Page.OnShown();
 	}
 }

@@ -1,5 +1,4 @@
 using TLDWorkshop.Core.Api;
-using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Models;
 using TLDWorkshop.Core.Settings;
@@ -48,7 +47,7 @@ public sealed class InstallLinkHandler : IInstallLinkHandler
 
 		// Checked before anything is looked up or asked, so a game that cannot be set up never gets as far as a confirmation.
 		SetupStatus status = await _setup.GetStatusAsync(cancellationToken);
-		ThrowIfBlocked(status);
+		SetupGate.ThrowIfBlocked(status);
 
 		ModDetailsDto details = await _api.GetModAsync(link.Slug, cancellationToken) ?? throw new ModNotFoundException(link.Slug, null);
 		string version = await ResolveVersionAsync(details, link.Version, cancellationToken);
@@ -70,35 +69,9 @@ public sealed class InstallLinkHandler : IInstallLinkHandler
 			}
 		}
 
-		await EnsureReadyAsync(status, details, progress, cancellationToken);
+		await SetupGate.EnsureReadyAsync(_setup, _prompter, status, details.Slug, details.Name, progress, cancellationToken);
 
 		return await _installerFactory().InstallAsync(details.Slug, link.Version is null ? null : version, progress, cancellationToken);
-	}
-
-	// States that setup cannot fix are refused here, because offering to set up would only fail after the user agreed.
-	private static void ThrowIfBlocked(SetupStatus status)
-	{
-		if (status.State == SetupState.GameNotFound)
-		{
-			throw new SetupBlockedException(status.State, "Could not find The Long Drive in any Steam library.");
-		}
-
-		if (status.State == SetupState.UnsupportedBranch)
-		{
-			if (status.Game is null)
-			{
-				throw new SetupBlockedException(status.State, "The game is on a branch the modloader does not support. Switch to the stable branch.");
-			}
-
-			GameBranchNotSupportedException unsupported = new(status.Game.Branch);
-
-			throw new SetupBlockedException(status.State, unsupported.Message, unsupported);
-		}
-
-		if (status.State == SetupState.IncompatibleGame)
-		{
-			throw new SetupBlockedException(status.State, "The game has probably been updated and the client needs an update too.");
-		}
 	}
 
 	// Returns the version as the backend spells it, so what the user is shown matches what is installed.
@@ -113,38 +86,5 @@ public sealed class InstallLinkHandler : IInstallLinkHandler
 		VersionDto? match = versions?.Versions.FirstOrDefault(v => string.Equals(v.Version, requested, StringComparison.OrdinalIgnoreCase));
 
 		return match?.Version ?? throw new ModNotFoundException(details.Slug, requested);
-	}
-
-	private async Task EnsureReadyAsync(SetupStatus status, ModDetailsDto details, IProgress<OperationProgress>? progress, CancellationToken cancellationToken)
-	{
-		// Honours the opt-in setting, which is the user's standing permission to patch again without being asked.
-		if (status.State == SetupState.NeedsRepatch)
-		{
-			status = await _setup.ApplyAutoRepatchAsync(progress, cancellationToken);
-		}
-
-		if (status.State == SetupState.Ready)
-		{
-			return;
-		}
-
-		SetupRequiredRequest request = new() { ModSlug = details.Slug, ModName = details.Name, State = status.State };
-
-		if (await _prompter.ResolveSetupRequiredAsync(request, cancellationToken) == SetupRequiredChoice.Cancel)
-		{
-			throw new InstallCancelledException();
-		}
-
-		SetupStatus after = status.State switch
-		{
-			SetupState.NeedsRepatch => await _setup.RepatchAsync(progress, cancellationToken),
-			SetupState.LoaderIncomplete => await _setup.RepairAsync(progress, cancellationToken),
-			_ => await _setup.SetUpAsync(progress, cancellationToken),
-		};
-
-		if (after.State != SetupState.Ready)
-		{
-			throw new SetupBlockedException(after.State, "The game is still not ready for mods after setting it up, so the mod was not installed.");
-		}
 	}
 }

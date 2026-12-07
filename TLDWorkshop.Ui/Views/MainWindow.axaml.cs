@@ -22,6 +22,14 @@ public partial class MainWindow : Window
 			return;
 		}
 
+		if (e.Key == Key.Escape && DataContext is MainViewModel { Browse.IsDetailsOpen: true } open)
+		{
+			open.Browse.CloseDetails();
+			e.Handled = true;
+
+			return;
+		}
+
 		base.OnKeyDown(e);
 	}
 

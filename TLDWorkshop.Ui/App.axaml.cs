@@ -36,6 +36,7 @@ public partial class App : Application
 			services.AddSingleton<Func<IModInstaller>>(provider => () => provider.GetRequiredService<IModInstaller>());
 			services.AddSingleton<ThumbnailLoader>();
 			services.AddSingleton<InstalledViewModel>();
+			services.AddSingleton<BrowseViewModel>();
 			services.AddSingleton<MainViewModel>();
 			services.AddWorkshopCore(ClientPaths.ForCurrentUser(), BackendDefaults.Resolve());
 

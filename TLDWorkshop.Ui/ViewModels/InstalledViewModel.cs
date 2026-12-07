@@ -7,6 +7,7 @@ using TLDWorkshop.Core.Diagnostics;
 using TLDWorkshop.Core.Discovery;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Models;
+using TLDWorkshop.Core.Settings;
 using TLDWorkshop.Core.Setup;
 using TLDWorkshop.Ui.Dialogs;
 using TLDWorkshop.Ui.Services;
@@ -22,13 +23,16 @@ public sealed partial class InstalledViewModel : ViewModelBase
 	private readonly ModsFolderLocator _modsFolder;
 	private readonly IModInventory _inventory;
 	private readonly ThumbnailLoader _thumbnails;
+	private readonly ISetupService _setup;
+	private readonly IUserPrompter _prompter;
+	private readonly ISettingsService _settings;
 
 	// Everything that was loaded. Mods and Detected are the part of these that passes the filter.
 	private IReadOnlyList<InstalledModViewModel> _allMods = Array.Empty<InstalledModViewModel>();
 	private IReadOnlyList<DetectedModViewModel> _allDetected = Array.Empty<DetectedModViewModel>();
 
 	// The installer needs the game to be found, so it is only asked for when an action needs it, and the list itself never does.
-	public InstalledViewModel(IModCatalog catalog, Func<IModInstaller> installer, OperationRunner operations, DialogHostViewModel dialogs, ModsFolderLocator modsFolder, IModInventory inventory, ThumbnailLoader thumbnails)
+	public InstalledViewModel(IModCatalog catalog, Func<IModInstaller> installer, OperationRunner operations, DialogHostViewModel dialogs, ModsFolderLocator modsFolder, IModInventory inventory, ThumbnailLoader thumbnails, ISetupService setup, IUserPrompter prompter, ISettingsService settings)
 	{
 		_catalog = catalog;
 		_installer = installer;
@@ -37,6 +41,9 @@ public sealed partial class InstalledViewModel : ViewModelBase
 		_modsFolder = modsFolder;
 		_inventory = inventory;
 		_thumbnails = thumbnails;
+		_setup = setup;
+		_prompter = prompter;
+		_settings = settings;
 		SelectedFilter = Filters[0];
 
 		// The buttons are disabled while an operation runs, and every command has to be told when that changes.
@@ -226,7 +233,14 @@ public sealed partial class InstalledViewModel : ViewModelBase
 		await _operations.RunAsync(
 			$"Installing {mod.Name}",
 			$"{mod.Name} installed",
-			(progress, cancellationToken) => _installer().InstallAsync(listing.Slug, null, progress, cancellationToken));
+			async (progress, cancellationToken) =>
+			{
+				// The command line may have changed the automatic re-patch setting since it was last read.
+				_settings.Reload();
+
+				await SetupGate.EnsureReadyAsync(_setup, _prompter, listing.Slug, mod.Name, progress, cancellationToken);
+				await _installer().InstallAsync(listing.Slug, null, progress, cancellationToken);
+			});
 
 		await LoadAsync(refreshCatalog: false);
 	}

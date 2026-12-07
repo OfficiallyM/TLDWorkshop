@@ -1,0 +1,96 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:TLDWorkshop.Ui.ViewModels"
+             x:Class="TLDWorkshop.Ui.Views.ModDetailsView"
+             x:DataType="vm:ModDetailsViewModel">
+
+    <Border Background="{DynamicResource PageBackground}"
+            BorderBrush="{DynamicResource CardBorder}"
+            BorderThickness="1"
+            CornerRadius="12"
+            Padding="20">
+        <Grid RowDefinitions="Auto,*">
+            <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,16">
+                <Border Grid.Column="0"
+                        Width="160"
+                        Height="160"
+                        CornerRadius="8"
+                        ClipToBounds="True"
+                        Background="{DynamicResource SidebarBackground}"
+                        Margin="0,0,16,0">
+                    <Image Source="{Binding Picture}" Stretch="UniformToFill" />
+                </Border>
+                <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Mod.Name}" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Classes="subtle" Text="{Binding Mod.Authors}" TextWrapping="Wrap" />
+                    <TextBlock Classes="subtle" Text="{Binding Summary}" TextWrapping="Wrap" />
+                    <WrapPanel ItemSpacing="8" LineSpacing="4">
+                        <Border Classes="pill neutral" IsVisible="{Binding HasCategory}">
+                            <TextBlock Text="{Binding Category}" FontSize="12" />
+                        </Border>
+                        <Border Classes="pill good" IsVisible="{Binding Mod.IsInstalled}">
+                            <TextBlock Text="{Binding Mod.BadgeText}" FontSize="12" />
+                        </Border>
+                    </WrapPanel>
+                    <Button Classes="accent"
+                            Margin="0,4,0,0"
+                            Content="{Binding PrimaryText}"
+                            Command="{Binding PrimaryCommand}"
+                            IsVisible="{Binding ShowPrimary}" />
+                </StackPanel>
+                <Button Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Top" Content="Close" Command="{Binding CloseCommand}" />
+            </Grid>
+
+            <ScrollViewer Grid.Row="1">
+                <StackPanel Spacing="12" Margin="0,0,12,0">
+                    <SelectableTextBlock Text="{Binding Description}" TextWrapping="Wrap" />
+
+                    <StackPanel Spacing="2" IsVisible="{Binding HasDependencies}">
+                        <TextBlock Text="Requires" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding DependenciesText}" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <TextBlock Text="Versions" FontWeight="SemiBold" Margin="0,4,0,0" />
+                    <TextBlock Classes="subtle" Text="{Binding VersionsStatus}" IsVisible="{Binding HasVersionsStatus}" />
+                    <ItemsControl ItemsSource="{Binding Versions}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ModVersionViewModel">
+                                <Border Background="{DynamicResource CardBackground}"
+                                        BorderBrush="{DynamicResource CardBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="12"
+                                        Margin="0,0,0,8">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                            <WrapPanel ItemSpacing="8" LineSpacing="4">
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <Border Classes="pill neutral" IsVisible="{Binding IsRecommended}">
+                                                    <TextBlock Text="Recommended" FontSize="12" />
+                                                </Border>
+                                                <Border Classes="pill warning" IsVisible="{Binding IsBeta}">
+                                                    <TextBlock Text="Beta" FontSize="12" />
+                                                </Border>
+                                                <Border Classes="pill good" IsVisible="{Binding IsInstalled}">
+                                                    <TextBlock Text="Installed" FontSize="12" />
+                                                </Border>
+                                            </WrapPanel>
+                                            <TextBlock Classes="subtle" Text="{Binding Details}" />
+                                            <TextBlock Text="{Binding Changelog}" TextWrapping="Wrap" IsVisible="{Binding HasChangelog}" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1"
+                                                Margin="12,0,0,0"
+                                                VerticalAlignment="Center"
+                                                Content="Install"
+                                                Command="{Binding InstallCommand}"
+                                                IsVisible="{Binding CanInstall}" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Border>
+</UserControl>
