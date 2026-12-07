@@ -37,6 +37,7 @@ public partial class App : Application
 			services.AddSingleton<ThumbnailLoader>();
 			services.AddSingleton<InstalledViewModel>();
 			services.AddSingleton<BrowseViewModel>();
+			services.AddSingleton<SettingsViewModel>();
 			services.AddSingleton<MainViewModel>();
 			services.AddWorkshopCore(ClientPaths.ForCurrentUser(), BackendDefaults.Resolve());
 
@@ -44,7 +45,7 @@ public partial class App : Application
 
 			MainViewModel main = _services.GetRequiredService<MainViewModel>();
 
-			ThemeApplier.Apply(main.Theme);
+			ThemeApplier.Apply(_services.GetRequiredService<ISettingsService>().Get(SettingDefinitions.PreferredTheme));
 
 			desktop.MainWindow = new MainWindow { DataContext = main };
 			desktop.Exit += OnExit;

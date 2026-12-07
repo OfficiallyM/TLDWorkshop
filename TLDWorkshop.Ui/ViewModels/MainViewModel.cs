@@ -1,17 +1,12 @@
 using CommunityToolkit.Mvvm.ComponentModel;
-using TLDWorkshop.Core.Settings;
 using TLDWorkshop.Ui.Services;
 
 namespace TLDWorkshop.Ui.ViewModels;
 
 public sealed partial class MainViewModel : ViewModelBase
 {
-	private readonly ISettingsService _settings;
-
-	public MainViewModel(GameViewModel game, BrowseViewModel browse, InstalledViewModel installed, DialogHostViewModel dialogs, OperationRunner operations, ISettingsService settings)
+	public MainViewModel(GameViewModel game, BrowseViewModel browse, InstalledViewModel installed, DialogHostViewModel dialogs, OperationRunner operations, SettingsViewModel settings)
 	{
-		_settings = settings;
-		Theme = settings.Get(SettingDefinitions.PreferredTheme);
 		Game = game;
 		Browse = browse;
 		Dialogs = dialogs;
@@ -22,22 +17,11 @@ public sealed partial class MainViewModel : ViewModelBase
 			new NavigationItem("Browse", browse),
 			new NavigationItem("Installed", installed),
 			new NavigationItem("Game", game),
-			new NavigationItem("Settings", new PlaceholderViewModel("Settings", "The settings screen arrives in a later stage. Until then, use 'tldw config'.")),
+			new NavigationItem("Settings", settings),
 		];
 
 		// Game is the first screen that works, so it is the one shown at start-up.
 		SelectedItem = NavigationItems[2];
-	}
-
-	public static IReadOnlyList<ThemeMode> ThemeModes { get; } = Enum.GetValues<ThemeMode>();
-
-	[ObservableProperty]
-	public partial ThemeMode Theme { get; set; }
-
-	partial void OnThemeChanged(ThemeMode value)
-	{
-		ThemeApplier.Apply(value);
-		_settings.Set(SettingDefinitions.PreferredTheme, value);
 	}
 
 	public GameViewModel Game { get; }
