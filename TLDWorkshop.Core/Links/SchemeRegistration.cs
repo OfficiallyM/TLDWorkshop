@@ -7,10 +7,9 @@ public static class SchemeRegistration
 
 	// The operating system substitutes the clicked link for the placeholder, and each platform spells it differently, so the installer passes its own.
 	// Quoting the placeholder is the installer's job too, for the same reason.
-	public static IReadOnlyList<string> Arguments(LinkHandler handler, string urlPlaceholder)
+	public static IReadOnlyList<string> Arguments(string urlPlaceholder)
 	{
-		// The command line is told to wait because the window it opens would otherwise close before the result can be read.
-		// The UI will take the link as its only argument, which is an assumption until it exists.
-		return handler == LinkHandler.Cli ? new[] { "handle", "--pause", urlPlaceholder } : new[] { urlPlaceholder };
+		// The link is always opened by the UI, which takes it as its only argument.
+		return new[] { urlPlaceholder };
 	}
 }

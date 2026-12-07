@@ -173,6 +173,9 @@ public sealed partial class InstalledViewModel : ViewModelBase
 		_ = LoadAsync(refreshCatalog: false);
 	}
 
+	// Awaited at start-up, because a link must not be installed while existing mods are still being taken over.
+	public Task LoadAtStartupAsync() => LoadAsync(refreshCatalog: false);
+
 	[RelayCommand(CanExecute = nameof(CanStart))]
 	private async Task RefreshAsync()
 	{

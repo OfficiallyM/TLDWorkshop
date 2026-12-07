@@ -1,5 +1,3 @@
-using TLDWorkshop.Core.Links;
-
 namespace TLDWorkshop.Core.Settings;
 
 // Adding a setting is one declaration here, and the CLI and any UI pick it up from All without further changes.
@@ -17,11 +15,6 @@ public static class SettingDefinitions
 		"autoRepatch",
 		false,
 		"Patch the game again without asking when a game update has undone the patch."));
-
-	public static readonly SettingDefinition<LinkHandler> PreferredLinkHandler = Register(new SettingDefinition<LinkHandler>(
-		"linkHandler",
-		LinkHandler.Ui,
-		"Which front end opens install links from the website. A change only takes effect once the link scheme is registered again."));
 
 	// Only a UI reads this, but it lives here with the rest so there is one settings file and one list.
 	public static readonly SettingDefinition<BrowseLayout> PreferredBrowseLayout = Register(new SettingDefinition<BrowseLayout>(
