@@ -1,6 +1,7 @@
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using TLDWorkshop.Core.Discovery;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Models;
 using TLDWorkshop.Ui.Services;
@@ -17,41 +18,69 @@ public sealed partial class InstalledModViewModel : ObservableObject
 		ThumbnailLoader thumbnails,
 		Func<InstalledModViewModel, Task> update,
 		Func<InstalledModViewModel, Task> uninstall,
-		Func<bool> canStart)
+		Func<bool> canStart,
+		DetectedMod? local = null,
+		bool alreadyManaged = false,
+		Func<InstalledModViewModel, Task>? installWorkshopVersion = null,
+		bool isNeeded = false)
 	{
 		Slug = mod.Slug;
 		Version = mod.Version;
-		IsDependency = mod.IsDependency;
+		IsDependency = mod.IsDependency || isNeeded;
+
+		IsLocal = LocalPackage.IsLocal(mod.Slug);
+		PackageType = mod.PackageType;
+
+		// The workshop mod a local one looks like, which lends it a name and picture but is never an update for it.
+		Match = local?.Listing;
 
 		// Without the workshop's listing the saved name is used, and there is nothing to compare the version with.
 		// The slug only shows for a mod that has no saved name and has never been seen in the workshop since names were saved.
-		Name = listing?.Name ?? mod.Name ?? mod.Slug;
-		NotInWorkshop = workshopKnown && listing is null;
+		Name = listing?.Name ?? Match?.Name ?? mod.Name ?? mod.Slug;
+		NotInWorkshop = IsLocal ? Match is null : workshopKnown && listing is null;
+		IsRemoved = NotInWorkshop && !IsLocal;
+
+		if (Match is not null)
+		{
+			DiffersFromWorkshop = local!.Match != DetectedModMatch.Identical;
+			MatchText = DiffersFromWorkshop ? $"Differs from workshop version {Match.Version.Version}" : "Matches the workshop";
+
+			// A workshop mod that is installed already would have its record replaced, so a second copy is left alone.
+			CanInstallWorkshopVersion = DiffersFromWorkshop && !alreadyManaged;
+		}
 
 		// Any difference counts, so a mod installed at an older version on purpose is offered the workshop's current one too.
 		UpdateAvailable = listing is not null && !string.Equals(listing.Version.Version, mod.Version, StringComparison.OrdinalIgnoreCase);
 		UpdateText = UpdateAvailable ? $"Update to {listing!.Version.Version}" : string.Empty;
 
-		List<string> parts = [$"Version {Version}"];
+		// The version of a local mod is only known when the loader has reported one.
+		List<string> parts = Version.Length == 0 ? [] : [$"Version {Version}"];
+		IReadOnlyList<string> authors = (listing ?? Match)?.Authors ?? (local?.Author is string author ? [author] : []);
 
-		if (listing is not null && listing.Authors.Count > 0)
+		if (authors.Count > 0)
 		{
-			parts.Add("by " + string.Join(", ", listing.Authors));
+			parts.Add("by " + string.Join(", ", authors));
+		}
+
+		if (local is not null)
+		{
+			parts.Add(local.FileName);
 		}
 
 		parts.Add("Installed " + mod.InstalledAt.LocalDateTime.ToString("d"));
 
 		Details = string.Join(" · ", parts);
-		SearchableText = string.Join('\n', [Name, .. listing?.Authors ?? []]);
+		SearchableText = string.Join('\n', [Name, local?.FileName, .. authors]);
 
 		// The saved reference only stands in when there is no listing, because a listing without a picture means the mod no longer has one.
-		if ((listing is null ? mod.Thumbnail : listing.Thumbnail) is ThumbnailDto thumbnail)
+		if ((listing is null ? Match?.Thumbnail ?? mod.Thumbnail : listing.Thumbnail) is ThumbnailDto thumbnail)
 		{
 			_ = LoadThumbnailAsync(thumbnails, thumbnail);
 		}
 
 		UpdateCommand = new AsyncRelayCommand(() => update(this), canStart);
 		UninstallCommand = new AsyncRelayCommand(() => uninstall(this), canStart);
+		InstallWorkshopVersionCommand = new AsyncRelayCommand(() => installWorkshopVersion?.Invoke(this) ?? Task.CompletedTask, canStart);
 	}
 
 	// Null until it has loaded, and for good if the mod has none or it could not be fetched.
@@ -77,6 +106,29 @@ public sealed partial class InstalledModViewModel : ObservableObject
 
 	public bool NotInWorkshop { get; }
 
+	// Installed from a file on disk.
+	public bool IsLocal { get; }
+
+	// Came from the workshop, which no longer lists it.
+	public bool IsRemoved { get; }
+
+	public PackageType PackageType { get; }
+
+	// Null unless this is a local mod that looks like a workshop one.
+	public ManifestModDto? Match { get; }
+
+	public bool HasMatch => Match is not null;
+
+	public string MatchText { get; } = string.Empty;
+
+	public bool DiffersFromWorkshop { get; }
+
+	public bool MatchesWorkshop => HasMatch && !DiffersFromWorkshop;
+
+	public bool CanInstallWorkshopVersion { get; }
+
+	public IAsyncRelayCommand InstallWorkshopVersionCommand { get; }
+
 	public IAsyncRelayCommand UpdateCommand { get; }
 
 	public IAsyncRelayCommand UninstallCommand { get; }
@@ -90,5 +142,6 @@ public sealed partial class InstalledModViewModel : ObservableObject
 	{
 		UpdateCommand.NotifyCanExecuteChanged();
 		UninstallCommand.NotifyCanExecuteChanged();
+		InstallWorkshopVersionCommand.NotifyCanExecuteChanged();
 	}
 }

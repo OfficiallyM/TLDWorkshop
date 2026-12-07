@@ -10,7 +10,8 @@
         Title="TLDWorkshop"
         Background="{DynamicResource PageBackground}"
         Width="900" Height="600"
-        MinWidth="720" MinHeight="480">
+        MinWidth="720" MinHeight="480"
+        DragDrop.AllowDrop="True">
 
     <Grid>
         <Grid RowDefinitions="*,Auto">
@@ -74,6 +75,24 @@
                 </DockPanel>
             </Border>
         </Grid>
+
+        <!-- Not hit testable, so showing it does not move the drag onto it. -->
+        <Border Background="{DynamicResource OverlayBackground}"
+                IsHitTestVisible="False"
+                IsVisible="{Binding IsDraggingFiles}">
+            <Border Background="{DynamicResource CardBackground}"
+                    BorderBrush="{DynamicResource CardBorder}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="32,24"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="Drop to install" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                    <TextBlock Classes="subtle" Text=".dll or .zip" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </Border>
 
         <Border Background="{DynamicResource OverlayBackground}"
                 IsVisible="{Binding Dialogs.IsOpen}">

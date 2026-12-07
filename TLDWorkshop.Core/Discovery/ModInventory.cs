@@ -31,6 +31,7 @@ public sealed class ModInventory : IModInventory
 		}
 
 		IReadOnlyList<DetectedMod> found = Array.Empty<DetectedMod>();
+		Dictionary<string, DetectedMod> local = new(StringComparer.OrdinalIgnoreCase);
 		bool unreadable = false;
 
 		try
@@ -41,11 +42,24 @@ public sealed class ModInventory : IModInventory
 			{
 				found = await _scanner.ScanAsync(folder, workshop, cancellationToken);
 
-				// Scanned again afterwards, because what was adopted is no longer merely found.
-				if (adopt && await AdoptMatchesAsync(found, cancellationToken))
+				if (adopt)
 				{
-					found = await _scanner.ScanAsync(folder, workshop, cancellationToken);
+					// Exact matches go first, because one workshop zip can account for several of the dlls.
+					List<DetectedMod> candidates = [.. found, .. (await DescribeLocalAsync(folder, workshop, cancellationToken)).Values];
+
+					if (await AdoptMatchesAsync(candidates, cancellationToken))
+					{
+						found = await _scanner.ScanAsync(folder, workshop, cancellationToken);
+					}
+
+					// Everything left over is the user's own file. Without the workshop's list it is taken over the same way, and recognised on a later load.
+					if (await AdoptLocalAsync(found, cancellationToken))
+					{
+						found = await _scanner.ScanAsync(folder, workshop, cancellationToken);
+					}
 				}
+
+				local = await DescribeLocalAsync(folder, workshop, cancellationToken);
 			}
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException)
@@ -53,7 +67,27 @@ public sealed class ModInventory : IModInventory
 			unreadable = true;
 		}
 
-		return new ModInventoryResult { Installed = ReadInstalled(), Found = found, FolderUnreadable = unreadable };
+		return new ModInventoryResult { Installed = ReadInstalled(), Local = local, Found = found, FolderUnreadable = unreadable };
+	}
+
+	// A local mod with several dlls is described by the first one the workshop recognises.
+	private async Task<Dictionary<string, DetectedMod>> DescribeLocalAsync(string folder, IReadOnlyList<ManifestModDto>? workshop, CancellationToken cancellationToken)
+	{
+		Dictionary<string, DetectedMod> described = new(StringComparer.OrdinalIgnoreCase);
+
+		foreach (InstalledMod mod in ReadInstalled().Where(mod => LocalPackage.IsLocal(mod.Slug)))
+		{
+			List<string> dlls = LocalPackage.Dlls(_store, mod.Slug, folder);
+
+			IReadOnlyList<DetectedMod> mods = await _scanner.DescribeAsync(folder, dlls, workshop, cancellationToken);
+
+			if ((mods.FirstOrDefault(dll => dll.Listing is not null) ?? mods.FirstOrDefault()) is DetectedMod best)
+			{
+				described[mod.Slug] = best;
+			}
+		}
+
+		return described;
 	}
 
 	private List<InstalledMod> ReadInstalled()
@@ -83,9 +117,9 @@ public sealed class ModInventory : IModInventory
 	}
 
 	// Starts tracking every mod that is exactly the workshop's file, because there is nothing to ask the user about one. Returns whether any were.
-	private async Task<bool> AdoptMatchesAsync(IReadOnlyList<DetectedMod> found, CancellationToken cancellationToken)
+	private async Task<bool> AdoptMatchesAsync(IReadOnlyList<DetectedMod> candidates, CancellationToken cancellationToken)
 	{
-		List<DetectedMod> matches = found.Where(mod => mod.Match == DetectedModMatch.Identical).ToList();
+		List<DetectedMod> matches = candidates.Where(mod => mod.Match == DetectedModMatch.Identical && CoversLocalOwners(mod)).ToList();
 
 		if (matches.Count == 0)
 		{
@@ -98,6 +132,33 @@ public sealed class ModInventory : IModInventory
 		foreach (DetectedMod mod in matches)
 		{
 			any |= await installer.AdoptAsync(mod.Listing!, mod.FileName, cancellationToken);
+		}
+
+		return any;
+	}
+
+	// A local mod holding files the workshop's package does not ship stays local, or two records would share the dll.
+	private bool CoversLocalOwners(DetectedMod mod)
+	{
+		HashSet<string> shipped = new(mod.Listing!.Version.File.InstalledFiles(mod.FileName).Select(file => file.Path), StringComparer.OrdinalIgnoreCase);
+
+		return _store.GetOwners(mod.FileName)
+			.All(owner => _store.GetFiles(owner.ModSlug).All(file => shipped.Contains(file.Path)));
+	}
+
+	private async Task<bool> AdoptLocalAsync(IReadOnlyList<DetectedMod> found, CancellationToken cancellationToken)
+	{
+		if (found.Count == 0)
+		{
+			return false;
+		}
+
+		IModInstaller installer = _installer();
+		bool any = false;
+
+		foreach (DetectedMod mod in found)
+		{
+			any |= await installer.AdoptLocalAsync(mod.FileName, mod.Name, mod.Version, cancellationToken);
 		}
 
 		return any;

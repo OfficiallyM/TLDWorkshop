@@ -5,8 +5,9 @@ public enum InstalledFilterKind
 	All,
 	Updates,
 	Dependencies,
+	Local,
+	Differs,
 	NotInWorkshop,
-	Found,
 }
 
 // One choice in the Installed screen's dropdown.

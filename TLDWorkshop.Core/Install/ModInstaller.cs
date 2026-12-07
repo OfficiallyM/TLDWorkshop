@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using TLDWorkshop.Core.Api;
+using TLDWorkshop.Core.Discovery;
 using TLDWorkshop.Core.Models;
 
 namespace TLDWorkshop.Core.Install;
@@ -95,8 +96,94 @@ public sealed class ModInstaller : IModInstaller
 		};
 
 		_store.RecordInstall(record, files, listing.Dependencies);
+		RemoveReplacedMods(record.Slug, files.Select(file => file.Path));
 
 		return true;
+	}
+
+	public async Task<bool> AdoptLocalAsync(string fileName, string? name, string? version, CancellationToken cancellationToken = default)
+	{
+		string target = TargetPath(fileName);
+
+		if (fileName != Path.GetFileName(fileName) || !File.Exists(target) || _store.GetOwners(fileName).Count > 0)
+		{
+			return false;
+		}
+
+		// The same slug a dropped copy of this file would get, so dropping a newer one later replaces it.
+		string stem = Path.GetFileNameWithoutExtension(fileName);
+		string slug = LocalPackage.SlugFor(stem);
+
+		// A zip of the same name may hold the slug already, and its record must not be replaced.
+		if (_store.GetInstalledMod(slug) is not null)
+		{
+			slug = LocalPackage.SlugFor(fileName);
+		}
+
+		InstalledMod record = new()
+		{
+			Slug = slug,
+			Name = name ?? stem,
+			Version = version ?? string.Empty,
+			PackageType = PackageType.Dll,
+			InstalledAt = new DateTimeOffset(File.GetLastWriteTimeUtc(target), TimeSpan.Zero),
+		};
+
+		string hash = await FileHasher.Sha256Async(target, cancellationToken);
+
+		_store.RecordInstall(record, [new InstalledFile { Path = fileName, ModSlug = slug, Sha256 = hash }], []);
+
+		return true;
+	}
+
+	public async Task<InstalledMod> InstallLocalAsync(LocalPackage package, CancellationToken cancellationToken = default)
+	{
+		string fileName = Path.GetFileName(package.Path);
+		string workFolder = Path.Combine(Path.GetTempPath(), "tldw-" + Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(workFolder);
+
+		try
+		{
+			// Copied first, so what is hashed is what gets installed, even if the file is changed or is already in the Mods folder.
+			string copyPath = Path.Combine(workFolder, "source", fileName);
+			Directory.CreateDirectory(Path.GetDirectoryName(copyPath)!);
+			File.Copy(package.Path, copyPath);
+
+			string hash = await FileHasher.Sha256Async(copyPath, cancellationToken);
+			FileDto file = new() { Url = string.Empty, Name = fileName, PackageType = package.PackageType, Size = new FileInfo(copyPath).Length, Sha256 = hash };
+
+			List<PlannedFile> staged = await StageAsync(file, fileName, copyPath, Path.Combine(workFolder, "staged"), cancellationToken);
+
+			if (package.PackageType == PackageType.Zip)
+			{
+				int wrapper = LocalPackage.WrapperLength(staged.Select(f => f.RelativePath))
+					?? throw new InvalidDataException($"No .dll is at the top of '{fileName}'.");
+
+				staged = staged
+					.Where(f => !LocalPackage.IsJunk(f.RelativePath))
+					.Select(f => f with { RelativePath = f.RelativePath[wrapper..] })
+					.ToList();
+			}
+
+			InstalledMod record = new()
+			{
+				Slug = package.Slug,
+				Name = package.Name,
+
+				// A file from disk says nothing reliable about its version.
+				Version = string.Empty,
+				PackageType = package.PackageType,
+				InstalledAt = DateTimeOffset.UtcNow,
+			};
+
+			await CommitAsync(record, staged, [], workFolder, cancellationToken);
+
+			return record;
+		}
+		finally
+		{
+			TryDeleteFolder(workFolder);
+		}
 	}
 
 	private async Task<InstallResult> InstallCoreAsync(
@@ -169,7 +256,7 @@ public sealed class ModInstaller : IModInstaller
 		}
 
 		// Removing it is allowed, because the user may be about to remove the dependents too, but they should know first.
-		IReadOnlyList<string> dependents = _store.GetDependents(slug);
+		IReadOnlyList<string> dependents = await FindDependentsAsync(slug, cancellationToken);
 
 		if (dependents.Count > 0)
 		{
@@ -234,9 +321,6 @@ public sealed class ModInstaller : IModInstaller
 
 			List<PlannedFile> staged = await StageAsync(file, fileName, downloadPath, Path.Combine(workFolder, "staged"), cancellationToken);
 
-			// All file questions are asked here, before the first write, so Cancel always leaves the Mods folder untouched.
-			InstallPlan plan = await PlanAsync(slug, staged, cancellationToken);
-
 			InstalledMod record = new()
 			{
 				Slug = slug,
@@ -248,20 +332,53 @@ public sealed class ModInstaller : IModInstaller
 				IsDependency = isDependency,
 			};
 
-			Apply(plan, record, dependencySlugs, Path.Combine(workFolder, "backup"));
-
-			foreach (string path in plan.ToDelete)
-			{
-				string target = TargetPath(path);
-				TryDeleteFile(target);
-				PruneEmptyDirectories(target);
-			}
+			await CommitAsync(record, staged, dependencySlugs, workFolder, cancellationToken);
 
 			return record;
 		}
 		finally
 		{
 			TryDeleteFolder(workFolder);
+		}
+	}
+
+	private async Task CommitAsync(
+		InstalledMod record,
+		List<PlannedFile> staged,
+		IReadOnlyList<string> dependencySlugs,
+		string workFolder,
+		CancellationToken cancellationToken)
+	{
+		// All file questions are asked here, before the first write, so Cancel always leaves the Mods folder untouched.
+		InstallPlan plan = await PlanAsync(record.Slug, staged, cancellationToken);
+
+		Apply(plan, record, dependencySlugs, Path.Combine(workFolder, "backup"));
+		RemoveReplacedMods(record.Slug, plan.Tracked.Select(f => f.RelativePath));
+
+		foreach (string path in plan.ToDelete)
+		{
+			string target = TargetPath(path);
+			TryDeleteFile(target);
+			PruneEmptyDirectories(target);
+		}
+	}
+
+	// A local mod and the workshop's copy of it are the same files under two records. When one takes over every file of the other, the old record goes.
+	private void RemoveReplacedMods(string slug, IEnumerable<string> newPaths)
+	{
+		HashSet<string> paths = new(newPaths, StringComparer.OrdinalIgnoreCase);
+
+		foreach (InstalledMod other in GetInstalledMods())
+		{
+			if (string.Equals(other.Slug, slug, StringComparison.OrdinalIgnoreCase) || !(LocalPackage.IsLocal(slug) || LocalPackage.IsLocal(other.Slug)))
+			{
+				continue;
+			}
+
+			if (_store.GetFiles(other.Slug).All(file => paths.Contains(file.Path)))
+			{
+				_store.RemoveMod(other.Slug);
+			}
 		}
 	}
 
@@ -353,6 +470,9 @@ public sealed class ModInstaller : IModInstaller
 		// Seeding with the root and tracking everything seen is what stops circular dependencies from looping forever.
 		HashSet<string> visited = new(StringComparer.OrdinalIgnoreCase) { root.Slug };
 
+		// Only looked up once a dependency turns out to be missing.
+		HashSet<string>? localCopies = null;
+
 		await VisitAsync(root);
 
 		return ordered;
@@ -372,6 +492,16 @@ public sealed class ModInstaller : IModInstaller
 					continue;
 				}
 
+				// So is one the user has their own copy of, such as a mod author's build, which installing would overwrite.
+				localCopies ??= new HashSet<string>(
+					(await MatchLocalModsAsync(cancellationToken)).Values.Select(match => match.Slug),
+					StringComparer.OrdinalIgnoreCase);
+
+				if (localCopies.Contains(dependency.Slug))
+				{
+					continue;
+				}
+
 				ModDetailsDto details = await _api.GetModAsync(dependency.Slug, cancellationToken)
 					?? throw new DependencyResolutionException(mod.Slug, dependency.Slug);
 
@@ -379,6 +509,68 @@ public sealed class ModInstaller : IModInstaller
 				ordered.Add(details);
 			}
 		}
+	}
+
+	// The records only cover mods installed through the workshop, so what local mods need and stand in for is worked out from the workshop mods they look like.
+	private async Task<IReadOnlyList<string>> FindDependentsAsync(string slug, CancellationToken cancellationToken)
+	{
+		HashSet<string> dependents = new(_store.GetDependents(slug), StringComparer.OrdinalIgnoreCase);
+
+		try
+		{
+			Dictionary<string, ManifestModDto> copies = await MatchLocalModsAsync(cancellationToken);
+
+			// Removing a local copy also takes away the workshop mod it stands in for, unless that is installed as well.
+			HashSet<string> removed = new(StringComparer.OrdinalIgnoreCase) { slug };
+
+			if (copies.TryGetValue(slug, out ManifestModDto? own) && _store.GetInstalledMod(own.Slug) is null)
+			{
+				removed.Add(own.Slug);
+				dependents.UnionWith(_store.GetDependents(own.Slug));
+			}
+
+			dependents.UnionWith(copies.Where(copy => copy.Value.Dependencies.Any(removed.Contains)).Select(copy => copy.Key));
+		}
+		catch (Exception ex) when (ex is HttpRequestException or WorkshopApiException)
+		{
+			// Being offline must not stop an uninstall, and only part of this warning is lost.
+		}
+
+		dependents.Remove(slug);
+
+		return dependents.Order(StringComparer.OrdinalIgnoreCase).ToList();
+	}
+
+	// The workshop mod each local mod looks like, by the local mod's slug, matched the same way the Installed screen does.
+	private async Task<Dictionary<string, ManifestModDto>> MatchLocalModsAsync(CancellationToken cancellationToken)
+	{
+		Dictionary<string, ManifestModDto> matches = new(StringComparer.OrdinalIgnoreCase);
+
+		List<(string Slug, List<string> Dlls)> local = _store.GetInstalledMods()
+			.Where(mod => LocalPackage.IsLocal(mod.Slug))
+			.Select(mod => (mod.Slug, LocalPackage.Dlls(_store, mod.Slug, _modsFolder)))
+			.ToList();
+
+		// The workshop is not asked when there is nothing to match.
+		if (local.All(mod => mod.Dlls.Count == 0))
+		{
+			return matches;
+		}
+
+		ManifestDto manifest = await _api.GetManifestAsync(cancellationToken);
+		ModsFolderScanner scanner = new(_store);
+
+		foreach ((string slug, List<string> dlls) in local)
+		{
+			IReadOnlyList<DetectedMod> described = await scanner.DescribeAsync(_modsFolder, dlls, manifest.Mods, cancellationToken);
+
+			if (described.Select(dll => dll.Listing).FirstOrDefault(listing => listing is not null) is ManifestModDto match)
+			{
+				matches[slug] = match;
+			}
+		}
+
+		return matches;
 	}
 
 	private async Task<VersionDto> ResolveVersionAsync(ModDetailsDto details, string? version, CancellationToken cancellationToken)

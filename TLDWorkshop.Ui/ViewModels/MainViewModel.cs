@@ -11,6 +11,7 @@ public sealed partial class MainViewModel : ViewModelBase
 		Browse = browse;
 		Dialogs = dialogs;
 		Operations = operations;
+		_installed = installed;
 
 		NavigationItems =
 		[
@@ -20,9 +21,15 @@ public sealed partial class MainViewModel : ViewModelBase
 			new NavigationItem("Settings", settings),
 		];
 
-		// Game is the first screen that works, so it is the one shown at start-up.
-		SelectedItem = NavigationItems[2];
+		// Browse tab by default.
+		SelectedItem = NavigationItems[0];
 	}
+
+	private readonly InstalledViewModel _installed;
+
+	// True while files are being dragged over the window.
+	[ObservableProperty]
+	public partial bool IsDraggingFiles { get; set; }
 
 	public GameViewModel Game { get; }
 
@@ -39,6 +46,14 @@ public sealed partial class MainViewModel : ViewModelBase
 	[ObservableProperty]
 	[NotifyPropertyChangedFor(nameof(CurrentPage))]
 	public partial NavigationItem? SelectedItem { get; set; }
+
+	// The Installed screen is shown, so the user can see where the mod ended up.
+	public Task InstallFilesAsync(IReadOnlyList<string> paths)
+	{
+		SelectedItem = NavigationItems[1];
+
+		return _installed.InstallFilesAsync(paths);
+	}
 
 	partial void OnSelectedItemChanged(NavigationItem? value)
 	{

@@ -29,13 +29,6 @@ public sealed class ModsFolderScanner : IModsFolderScanner
 
 		HashSet<string> owned = OwnedPaths();
 
-		Dictionary<string, LoaderManifestEntry> loaderEntries = new(StringComparer.OrdinalIgnoreCase);
-
-		foreach (LoaderManifestEntry entry in LoaderManifestReader.Read(ClientPaths.LoaderManifestFile(modsFolder)))
-		{
-			loaderEntries.TryAdd(entry.FileName, entry);
-		}
-
 		// The folder is what decides what exists, because the manifest is only written when the loader runs and so lags behind a mod that was just copied in.
 		// Only the top level is looked at, because that is where the loader looks, and an extracted zip keeps its own folders beside its dll.
 		List<string> files = Directory.EnumerateFiles(modsFolder, "*.dll", SearchOption.TopDirectoryOnly)
@@ -44,9 +37,25 @@ public sealed class ModsFolderScanner : IModsFolderScanner
 			.Order(StringComparer.OrdinalIgnoreCase)
 			.ToList();
 
+		return await DescribeAsync(modsFolder, files, workshop, cancellationToken);
+	}
+
+	public async Task<IReadOnlyList<DetectedMod>> DescribeAsync(
+		string modsFolder,
+		IReadOnlyList<string> fileNames,
+		IReadOnlyList<ManifestModDto>? workshop,
+		CancellationToken cancellationToken = default)
+	{
+		Dictionary<string, LoaderManifestEntry> loaderEntries = new(StringComparer.OrdinalIgnoreCase);
+
+		foreach (LoaderManifestEntry entry in LoaderManifestReader.Read(ClientPaths.LoaderManifestFile(modsFolder)))
+		{
+			loaderEntries.TryAdd(entry.FileName, entry);
+		}
+
 		List<DetectedMod> detected = new();
 
-		foreach (string fileName in files)
+		foreach (string fileName in fileNames)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 

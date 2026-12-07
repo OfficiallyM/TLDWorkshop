@@ -27,9 +27,8 @@ public sealed partial class InstalledViewModel : ViewModelBase
 	private readonly IUserPrompter _prompter;
 	private readonly ISettingsService _settings;
 
-	// Everything that was loaded. Mods and Detected are the part of these that passes the filter.
+	// Everything that was loaded. Mods is the part of it that passes the filter.
 	private IReadOnlyList<InstalledModViewModel> _allMods = Array.Empty<InstalledModViewModel>();
-	private IReadOnlyList<DetectedModViewModel> _allDetected = Array.Empty<DetectedModViewModel>();
 
 	// The installer needs the game to be found, so it is only asked for when an action needs it, and the list itself never does.
 	public InstalledViewModel(IModCatalog catalog, Func<IModInstaller> installer, OperationRunner operations, DialogHostViewModel dialogs, ModsFolderLocator modsFolder, IModInventory inventory, ThumbnailLoader thumbnails, ISetupService setup, IUserPrompter prompter, ISettingsService settings)
@@ -61,35 +60,20 @@ public sealed partial class InstalledViewModel : ViewModelBase
 			{
 				mod.NotifyCanExecuteChanged();
 			}
-
-			foreach (DetectedModViewModel mod in _allDetected)
-			{
-				mod.NotifyCanExecuteChanged();
-			}
 		};
 	}
 
 	[ObservableProperty]
 	public partial IReadOnlyList<InstalledModViewModel> Mods { get; set; } = Array.Empty<InstalledModViewModel>();
 
-	// Mods in the Mods folder that this client did not install, such as the ones from the old workshop.
-	[ObservableProperty]
-	public partial IReadOnlyList<DetectedModViewModel> Detected { get; set; } = Array.Empty<DetectedModViewModel>();
-
-	[ObservableProperty]
-	public partial bool HasDetected { get; set; }
-
-	// The two lists only need telling apart when both are showing.
-	[ObservableProperty]
-	public partial bool ShowHeadings { get; set; }
-
 	public IReadOnlyList<InstalledFilter> Filters { get; } =
 	[
 		new("All mods", InstalledFilterKind.All),
 		new("Updates available", InstalledFilterKind.Updates),
 		new("Dependencies", InstalledFilterKind.Dependencies),
+		new("Local files", InstalledFilterKind.Local),
+		new("Differs from workshop", InstalledFilterKind.Differs),
 		new("Not in the workshop", InstalledFilterKind.NotInWorkshop),
-		new("Found in your Mods folder", InstalledFilterKind.Found),
 	];
 
 	// Both are kept while the list reloads and while other screens are showing.
@@ -146,25 +130,15 @@ public sealed partial class InstalledViewModel : ViewModelBase
 			{
 				InstalledFilterKind.Updates => mod.UpdateAvailable,
 				InstalledFilterKind.Dependencies => mod.IsDependency,
+				InstalledFilterKind.Local => mod.IsLocal,
+				InstalledFilterKind.Differs => mod.DiffersFromWorkshop,
 				InstalledFilterKind.NotInWorkshop => mod.NotInWorkshop,
-				InstalledFilterKind.Found => false,
 				_ => true,
 			} && Matches(mod.SearchableText))
 			.ToList();
 
-		Detected = _allDetected
-			.Where(mod => kind switch
-			{
-				InstalledFilterKind.All or InstalledFilterKind.Found => true,
-				InstalledFilterKind.NotInWorkshop => mod.NotInWorkshop,
-				_ => false,
-			} && Matches(mod.SearchableText))
-			.ToList();
-
-		HasDetected = Detected.Count > 0;
-		ShowHeadings = Mods.Count > 0 && Detected.Count > 0;
-		CanFilter = _allMods.Count > 0 || _allDetected.Count > 0;
-		HasNoMatches = CanFilter && Mods.Count == 0 && Detected.Count == 0;
+		CanFilter = _allMods.Count > 0;
+		HasNoMatches = CanFilter && Mods.Count == 0;
 	}
 
 	public override void OnShown()
@@ -213,9 +187,9 @@ public sealed partial class InstalledViewModel : ViewModelBase
 		}
 	}
 
-	private async Task InstallWorkshopVersionAsync(DetectedModViewModel mod)
+	private async Task InstallWorkshopVersionAsync(InstalledModViewModel mod)
 	{
-		ManifestModDto listing = mod.Listing!;
+		ManifestModDto listing = mod.Match!;
 
 		DialogRequest request = new()
 		{
@@ -232,7 +206,7 @@ public sealed partial class InstalledViewModel : ViewModelBase
 			return;
 		}
 
-		// Its files are not tracked, so Core asks about each one that is already there, through the same dialogs as every other question.
+		// The files belong to the local mod, so Core asks about each one that differs, through the same dialogs as every other question.
 		await _operations.RunAsync(
 			$"Installing {mod.Name}",
 			$"{mod.Name} installed",
@@ -246,6 +220,93 @@ public sealed partial class InstalledViewModel : ViewModelBase
 			});
 
 		await LoadAsync(refreshCatalog: false);
+	}
+
+	// Files dropped onto the window. Each one is handled on its own, so one that cannot be installed does not stop the rest.
+	public async Task InstallFilesAsync(IReadOnlyList<string> paths)
+	{
+		IReadOnlyList<ManifestModDto>? workshop = null;
+
+		try
+		{
+			workshop = await _catalog.GetModsAsync();
+		}
+		catch (Exception ex) when (ex is HttpRequestException or WorkshopApiException or OperationCanceledException)
+		{
+			// Offline, so nothing can be recognised and every file is treated as a local one.
+		}
+
+		foreach (string path in paths)
+		{
+			await InstallFileAsync(path, workshop);
+		}
+
+		await LoadAsync(refreshCatalog: false);
+	}
+
+	private async Task InstallFileAsync(string path, IReadOnlyList<ManifestModDto>? workshop)
+	{
+		LocalPackage package;
+
+		try
+		{
+			package = await Task.Run(() => LocalPackage.ReadAsync(path, workshop));
+		}
+		catch (Exception ex)
+		{
+			DialogRequest failure = new()
+			{
+				Title = $"Could not install {Path.GetFileName(path)}",
+				Message = FailureClassifier.Classify(ex).Message,
+				Buttons = [new DialogButtonSpec("Close", DialogButtonKind.Primary)],
+				CancelIndex = 0,
+			};
+
+			await _dialogs.ShowAsync(failure, CancellationToken.None);
+
+			return;
+		}
+
+		ManifestModDto? listing = package.Listing;
+		string name = listing?.Name ?? package.Name;
+
+		DialogRequest request = new()
+		{
+			Title = $"Install {name}?",
+			Message = listing is not null
+				? $"This file is version {listing.Version.Version} of {name} from the workshop."
+				: $"{Path.GetFileName(path)} does not match anything in the workshop. Mods can run any code on your computer, so only install files from people you trust.",
+			Buttons = [new DialogButtonSpec("Install", DialogButtonKind.Primary), new DialogButtonSpec("Cancel")],
+			CancelIndex = 1,
+		};
+
+		DialogOutcome outcome = await _dialogs.ShowAsync(request, CancellationToken.None);
+
+		if (outcome.ButtonIndex != 0)
+		{
+			return;
+		}
+
+		await _operations.RunAsync(
+			$"Installing {name}",
+			$"{name} installed",
+			async (progress, cancellationToken) =>
+			{
+				// The command line may have changed the automatic re-patch setting since it was last read.
+				_settings.Reload();
+
+				await SetupGate.EnsureReadyAsync(_setup, _prompter, listing?.Slug ?? package.Slug, name, progress, cancellationToken);
+
+				if (listing is null)
+				{
+					await _installer().InstallLocalAsync(package, cancellationToken);
+				}
+				else
+				{
+					// Installed from the workshop, so its dependencies and updates work as they do for any other mod.
+					await _installer().InstallAsync(listing.Slug, listing.Version.Version, progress, cancellationToken);
+				}
+			});
 	}
 
 	[RelayCommand(CanExecute = nameof(CanStart))]
@@ -290,7 +351,10 @@ public sealed partial class InstalledViewModel : ViewModelBase
 		DialogRequest request = new()
 		{
 			Title = $"Uninstall {mod.Name}?",
-			Message = "The files it installed will be deleted. Files it created later, such as its settings, are left in place.",
+			// A local dll may have been copied in by hand along with folders nothing here knows about.
+			Message = mod.IsLocal && mod.PackageType == PackageType.Dll
+				? "Only its .dll file will be deleted. Any other files or folders that came with it are left in your Mods folder."
+				: "The files it installed will be deleted. Files it created later, such as its settings, are left in place.",
 			Buttons = [new DialogButtonSpec("Uninstall", DialogButtonKind.Danger), new DialogButtonSpec("Cancel", DialogButtonKind.Primary)],
 			CancelIndex = 1,
 		};
@@ -311,18 +375,14 @@ public sealed partial class InstalledViewModel : ViewModelBase
 		await LoadAsync(refreshCatalog: false);
 	}
 
-	private static string Describe(int installed, int found)
+	private static string Describe(int installed)
 	{
-		string own = installed == 1 ? "1 mod installed" : $"{installed} mods installed";
-
-		if (found == 0)
+		return installed switch
 		{
-			return installed == 0 ? "Nothing installed yet" : own;
-		}
-
-		string other = found == 1 ? "1 found in your Mods folder" : $"{found} found in your Mods folder";
-
-		return installed == 0 ? other : $"{own} · {other}";
+			0 => "Nothing installed yet",
+			1 => "1 mod installed",
+			_ => $"{installed} mods installed",
+		};
 	}
 
 	// Never throws, because OnShown calls it without anyone to catch.
@@ -355,7 +415,6 @@ public sealed partial class InstalledViewModel : ViewModelBase
 		catch (Exception ex)
 		{
 			_allMods = Array.Empty<InstalledModViewModel>();
-			_allDetected = Array.Empty<DetectedModViewModel>();
 			ApplyFilter();
 			UpdateCount = 0;
 			IsEmpty = false;
@@ -368,16 +427,17 @@ public sealed partial class InstalledViewModel : ViewModelBase
 
 		if (inventory.FolderUnreadable)
 		{
-			notices.Add("Could not read the mods folder, so mods installed some other way are not shown.");
+			notices.Add("Could not read the mods folder, so mods added to it some other way may be missing.");
 		}
 
 		IReadOnlyList<InstalledMod> installed = inventory.Installed;
 		HashSet<string> managedSlugs = new(installed.Select(mod => mod.Slug), StringComparer.OrdinalIgnoreCase);
 
-		List<DetectedModViewModel> found = inventory.Found
-			.Select(mod => new DetectedModViewModel(mod, workshop is not null, managedSlugs.Contains(mod.Listing?.Slug ?? string.Empty), _thumbnails, InstallWorkshopVersionAsync, () => CanStart))
-			.OrderBy(row => row.Name, StringComparer.CurrentCultureIgnoreCase)
-			.ToList();
+		// What the installed mods need, going by the workshop's listing of each one or of the mod a local one looks like.
+		// The saved flag is not enough, because it is never set for a mod that was already in the folder.
+		HashSet<string> needed = new(
+			installed.SelectMany(mod => (inventory.Local.GetValueOrDefault(mod.Slug)?.Listing ?? workshop?.GetValueOrDefault(mod.Slug))?.Dependencies ?? []),
+			StringComparer.OrdinalIgnoreCase);
 
 		List<InstalledModViewModel> rows = installed
 			.Select(mod =>
@@ -385,19 +445,21 @@ public sealed partial class InstalledViewModel : ViewModelBase
 				ManifestModDto? listing = null;
 				workshop?.TryGetValue(mod.Slug, out listing);
 
-				return new InstalledModViewModel(mod, listing, workshop is not null, _thumbnails, UpdateAsync, UninstallAsync, () => CanStart);
+				inventory.Local.TryGetValue(mod.Slug, out DetectedMod? local);
+				bool alreadyManaged = managedSlugs.Contains(local?.Listing?.Slug ?? string.Empty);
+
+				return new InstalledModViewModel(mod, listing, workshop is not null, _thumbnails, UpdateAsync, UninstallAsync, () => CanStart, local, alreadyManaged, InstallWorkshopVersionAsync, needed.Contains(local?.Listing?.Slug ?? mod.Slug));
 			})
 			.OrderBy(row => row.Name, StringComparer.CurrentCultureIgnoreCase)
 			.ToList();
 
 		_allMods = rows;
-		_allDetected = found;
 		ApplyFilter();
 		UpdateCount = rows.Count(row => row.UpdateAvailable);
-		IsEmpty = rows.Count == 0 && found.Count == 0;
+		IsEmpty = rows.Count == 0;
 		Notice = string.Join(" ", notices);
 		HasNotice = notices.Count > 0;
 
-		Summary = Describe(rows.Count, found.Count);
+		Summary = Describe(rows.Count);
 	}
 }
