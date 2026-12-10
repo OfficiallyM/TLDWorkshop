@@ -51,6 +51,16 @@
                     <Button Grid.Column="1" VerticalAlignment="Center" Content="Open folder" Click="OnOpenDataFolder" />
                 </Grid>
             </Border>
+
+            <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="8" Padding="16">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                        <TextBlock Text="Updates" FontWeight="SemiBold" />
+                        <TextBlock Classes="subtle" TextWrapping="Wrap" Text="{Binding Updates.StatusText}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" VerticalAlignment="Center" Content="Check for updates" Command="{Binding Updates.CheckCommand}" IsEnabled="{Binding Updates.IsSupported}" />
+                </Grid>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

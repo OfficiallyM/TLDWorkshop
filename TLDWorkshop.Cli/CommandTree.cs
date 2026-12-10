@@ -16,6 +16,7 @@ internal static class CommandTree
 		root.Subcommands.Add(HandleCommand.Create());
 		root.Subcommands.Add(GameCommands.Create());
 		root.Subcommands.Add(ConfigCommands.Create());
+		root.Subcommands.Add(UpdateCommand.Create());
 
 		return root;
 	}

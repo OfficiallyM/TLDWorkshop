@@ -6,8 +6,9 @@ namespace TLDWorkshop.Ui.ViewModels;
 
 public sealed partial class MainViewModel : ViewModelBase
 {
-	public MainViewModel(GameViewModel game, BrowseViewModel browse, InstalledViewModel installed, DialogHostViewModel dialogs, OperationRunner operations, SettingsViewModel settings)
+	public MainViewModel(GameViewModel game, BrowseViewModel browse, InstalledViewModel installed, DialogHostViewModel dialogs, OperationRunner operations, SettingsViewModel settings, UpdateViewModel updates)
 	{
+		Updates = updates;
 		Game = game;
 		Browse = browse;
 		Dialogs = dialogs;
@@ -39,6 +40,8 @@ public sealed partial class MainViewModel : ViewModelBase
 		.Split('+')[0];
 
 	public GameViewModel Game { get; }
+
+	public UpdateViewModel Updates { get; }
 
 	public BrowseViewModel Browse { get; }
 

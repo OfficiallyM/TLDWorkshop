@@ -9,9 +9,10 @@ public sealed partial class SettingsViewModel : ViewModelBase
 {
 	private readonly ISettingsService _settings;
 
-	public SettingsViewModel(ISettingsService settings, ClientPaths paths)
+	public SettingsViewModel(ISettingsService settings, ClientPaths paths, UpdateViewModel updates)
 	{
 		_settings = settings;
+		Updates = updates;
 		DataFolder = paths.DataFolder;
 
 		Load();
@@ -20,6 +21,8 @@ public sealed partial class SettingsViewModel : ViewModelBase
 	public static IReadOnlyList<ThemeMode> ThemeModes { get; } = Enum.GetValues<ThemeMode>();
 
 	public string DataFolder { get; }
+
+	public UpdateViewModel Updates { get; }
 
 	[ObservableProperty]
 	public partial ThemeMode Theme { get; set; }

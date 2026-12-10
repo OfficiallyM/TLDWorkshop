@@ -3,6 +3,7 @@ using TLDWorkshop.Core.Game;
 using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Links;
 using TLDWorkshop.Core.Setup;
+using TLDWorkshop.Core.Updates;
 
 namespace TLDWorkshop.Core.Diagnostics;
 
@@ -33,6 +34,7 @@ public static class FailureClassifier
 			InvalidLinkException => Expected(InvalidLink, exception.Message),
 			LinkRelayException => Expected(General, exception.Message),
 			GameRunningException => Expected(General, exception.Message),
+			UpdateException => Expected(General, exception.Message),
 			GameBranchNotSupportedException => Expected(UnsupportedBranch, exception.Message),
 			GamePatchException patch => Expected(PatchFailed, DescribePatchFailure(patch)),
 			WorkshopApiException => Expected(ApiError, $"API error: {exception.Message}"),

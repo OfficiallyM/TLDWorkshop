@@ -7,6 +7,7 @@ using TLDWorkshop.Core.Install;
 using TLDWorkshop.Core.Links;
 using TLDWorkshop.Core.Settings;
 using TLDWorkshop.Core.Setup;
+using TLDWorkshop.Core.Updates;
 
 namespace TLDWorkshop.Core;
 
@@ -16,6 +17,7 @@ public static class ServiceCollectionExtensions
 	public static IServiceCollection AddWorkshopCore(this IServiceCollection services, ClientPaths paths, Uri backendUrl)
 	{
 		services.AddSingleton(paths);
+		services.AddSingleton<IUpdateService, UpdateService>();
 		services.AddSingleton(_ => new HttpClient { BaseAddress = backendUrl });
 		services.AddSingleton<IWorkshopApiClient>(provider => new WorkshopApiClient(provider.GetRequiredService<HttpClient>()));
 

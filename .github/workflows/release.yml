@@ -14,7 +14,7 @@ env:
   # Velopack installs into %LocalAppData%\<id>, so this must never match the client's data folder, TLDWorkshopData.
   # Changing it after a release would stop installed copies from updating.
   PACK_ID: TLDWorkshop
-  # Keep this the same as the Velopack package version in Ui.csproj.
+  # Keep this the same as the Velopack package version in Core.csproj.
   VPK_VERSION: 1.2.161
 
 jobs:
