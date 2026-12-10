@@ -81,11 +81,3 @@ $RECYCLE.BIN/
 .fuse_hidden*
 .Trash-*
 .nfs*
-
-# Local output from the CLI test harness
-sandbox/
-downloads/
-*.partial
-*.db
-*.db-shm
-*.db-wal

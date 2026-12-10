@@ -1,0 +1,73 @@
+name: Release
+
+# Pushing a tag such as v0.2.0 builds the installer and publishes it as a GitHub release.
+# A tag with a suffix, such as v0.2.0-test.1, is published as a pre-release.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  # Velopack installs into %LocalAppData%\<id>, so this must never match the client's data folder, TLDWorkshopData.
+  # Changing it after a release would stop installed copies from updating.
+  PACK_ID: TLDWorkshop
+  # Keep this the same as the Velopack package version in Ui.csproj.
+  VPK_VERSION: 1.2.161
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Read the version from the tag
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "The tag must look like v1.2.3, but it is $env:GITHUB_REF_NAME."
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Install vpk
+        run: dotnet tool install --global vpk --version ${{ env.VPK_VERSION }}
+
+      # Both go into one folder, so they share a single copy of the .NET runtime.
+      - name: Publish the app
+        run: dotnet publish TLDWorkshop.Ui/Ui.csproj -c Release -r win-x64 --self-contained -p:Version=${{ env.VERSION }} -o publish
+
+      - name: Publish the command line
+        run: dotnet publish TLDWorkshop.Cli/Cli.csproj -c Release -r win-x64 --self-contained -p:Version=${{ env.VERSION }} -o publish
+
+      # The previous release is what the smaller update package is made against.
+      - name: Download the previous release
+        run: vpk download github --repoUrl ${{ github.server_url }}/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }} ${{ contains(env.VERSION, '-') && '--pre' || '' }}
+
+      - name: Pack
+        run: >
+          vpk pack
+          --packId ${{ env.PACK_ID }}
+          --packTitle TLDWorkshop
+          --packAuthors OfficiallyM
+          --packVersion ${{ env.VERSION }}
+          --runtime win-x64
+          --packDir publish
+          --mainExe TLDWorkshop.exe
+          --icon TLDWorkshop.Ui/Assets/app-icon.ico
+
+      - name: Publish the GitHub release
+        run: >
+          vpk upload github
+          --repoUrl ${{ github.server_url }}/${{ github.repository }}
+          --token ${{ secrets.GITHUB_TOKEN }}
+          --tag ${{ github.ref_name }}
+          --releaseName "TLDWorkshop ${{ env.VERSION }}"
+          --publish
+          ${{ contains(env.VERSION, '-') && '--pre' || '' }}

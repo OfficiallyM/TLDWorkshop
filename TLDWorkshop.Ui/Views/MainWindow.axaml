@@ -24,6 +24,11 @@
                                Margin="0,8,0,16"
                                HorizontalAlignment="Center"
                                RenderOptions.BitmapInterpolationMode="HighQuality" />
+                        <TextBlock DockPanel.Dock="Bottom"
+                                   Classes="subtle"
+                                   FontSize="12"
+                                   HorizontalAlignment="Center"
+                                   Text="{Binding VersionText}" />
                         <ListBox Background="Transparent"
                                  ItemsSource="{Binding NavigationItems}"
                                  SelectedItem="{Binding SelectedItem}">

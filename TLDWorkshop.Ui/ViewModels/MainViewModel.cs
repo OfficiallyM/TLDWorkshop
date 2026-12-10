@@ -1,3 +1,4 @@
+using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using TLDWorkshop.Ui.Services;
 
@@ -30,6 +31,12 @@ public sealed partial class MainViewModel : ViewModelBase
 	// True while files are being dragged over the window.
 	[ObservableProperty]
 	public partial bool IsDraggingFiles { get; set; }
+
+	// The commit hash after the plus sign is left to the command line, where it helps identify an exact build.
+	public string VersionText { get; } = "v" + typeof(MainViewModel).Assembly
+		.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!
+		.InformationalVersion
+		.Split('+')[0];
 
 	public GameViewModel Game { get; }
 

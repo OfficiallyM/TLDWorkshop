@@ -29,7 +29,7 @@ public sealed class ClientPaths
 		// On Linux this resolves to XDG_DATA_HOME when it is set, otherwise ~/.local/share.
 		string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
-		return new ClientPaths(Path.Combine(root, OperatingSystem.IsWindows() ? "TLDWorkshop" : "tldworkshop"));
+		return new ClientPaths(Path.Combine(root, OperatingSystem.IsWindows() ? "TLDWorkshopData" : "tldworkshop"));
 	}
 
 	// The mod loader writes this and lists every mod it has seen, whoever installed it.
