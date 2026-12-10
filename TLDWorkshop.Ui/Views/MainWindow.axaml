@@ -33,9 +33,10 @@
                                 Margin="0,0,0,8"
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Center"
-                                Content="{Binding Updates.InstallText}"
                                 Command="{Binding Updates.InstallCommand}"
-                                IsVisible="{Binding Updates.IsAvailable}" />
+                                IsVisible="{Binding Updates.IsAvailable}">
+                            <TextBlock Text="{Binding Updates.InstallText}" TextWrapping="Wrap" TextAlignment="Center" />
+                        </Button>
                         <ListBox Background="Transparent"
                                  ItemsSource="{Binding NavigationItems}"
                                  SelectedItem="{Binding SelectedItem}">
