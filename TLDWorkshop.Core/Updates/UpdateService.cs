@@ -7,7 +7,7 @@ namespace TLDWorkshop.Core.Updates;
 public sealed class UpdateService : IUpdateService
 {
 	// Deliberately fixed, with no setting or environment variable, because whatever is served from here gets run on the user's machine.
-	private const string RepositoryUrl = "https://github.com/OfficiallyM/TLDWorkshop";
+	private const string RepositoryUrl = "https://github.com/TLDModding/Client";
 
 	private readonly Lazy<UpdateManager> _manager = new(CreateManager);
 
